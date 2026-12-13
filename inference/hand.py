@@ -1,3 +1,4 @@
+# PenGPT Local reads and traces photos with InkSight alone.
 import argparse
 import contextlib
 import os
@@ -5,7 +6,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import torch
@@ -16,7 +16,7 @@ from scipy import ndimage
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import pen as mini
 import pengpt as P
-from tracing import PLAIN, TEXT, InkSight, Transcriber, flatten, ink_mask, load_env, pick, shrink, standardize, trace_round, variants
+from tracing import PLAIN, TEXT, InkSight, flatten, ink_mask, plain, pick, shrink, standardize, trace_round, variants
 
 
 def load_photo(path, side=2000):
@@ -74,26 +74,30 @@ def find_words(img, most=16):
     return sorted(crops, key=lambda c: -c.width)[:most], h
 
 
-def trace_words(tracer, crops, h, n=8, enough=5, min_legibility=6):
+def consensus(candidates):
+    # Require the raw and monochrome views to agree before fitting a style.
+    a, b = [read.strip() for _, _, _, read in candidates]
+    return a if plain(a) == plain(b) and 2 <= len(a) <= 12 and a.isascii() and len(a.split()) == 1 and any(c.islower() for c in a) else ""
+
+
+def trace_words(tracer, crops, h, n=8, enough=5):
     preps = []
     for crop in crops:
         img, scale = shrink(crop.convert("RGB"))
         preps.append({"row": {"text": "x" * round(crop.width / h)}, "scale": scale, "variants": variants(img)})
-    with ThreadPoolExecutor(1) as ex:
-        reads = ex.submit(Transcriber(max_cost=0.5), crops)
-        found = trace_round(tracer, preps, [("mono", PLAIN), ("raw", PLAIN)], 64)
-        reads = reads.result()
-    good = [i for i, (t, leg) in enumerate(reads) if leg >= min_legibility and 2 <= len(t) <= 12 and t.isascii() and " " not in t and any(c.islower() for c in t)]
+    found = trace_round(tracer, preps, [("mono", PLAIN), ("raw", PLAIN)], 64)
+    reads = [consensus(candidates) for candidates in found]
+    good = [i for i, text in enumerate(reads) if text]
     for i in good:
-        preps[i]["row"]["text"] = reads[i][0]
-    judge = lambda i, cands, best=None: pick((preps[i]["variants"]["clean"], reads[i][0], cands, best))
+        preps[i]["row"]["text"] = reads[i]
+    judge = lambda i, cands, best=None: pick((preps[i]["variants"]["clean"], reads[i], cands, best))
     best = {i: judge(i, found[i]) for i in good}
     again = [i for i in good if not best[i].get("key", (False,))[0]]
     if len(good) - len(again) < enough and again:
         for i, cands in zip(again, trace_round(tracer, [preps[i] for i in again], [("clean", TEXT), ("mono", TEXT)], 64)):
             best[i] = judge(i, cands, best[i])
     passed = sorted((i for i in good if best[i].get("key", (False,))[0]), key=lambda i: -best[i]["key"][1])[:n]
-    words = [{"text": reads[i][0], "strokes": [np.asarray(s, float) / preps[i]["scale"] for s in best[i]["strokes"]], "image": crops[i]} for i in passed]
+    words = [{"text": reads[i], "strokes": [np.asarray(s, float) / preps[i]["scale"] for s in best[i]["strokes"]], "image": crops[i]} for i in passed]
     rows = standardize([{**w, "frame": "me", "writer": "me", "style": "me", "source": "photo", "license": "", "baseline": None} for w in words]) if words else []
     for w, r in zip(words, rows):
         w["points"] = np.concatenate([np.r_[np.c_[s, np.ones(len(s))], [[*s[-1], 0]]] for s in map(np.asarray, r["strokes"])])
@@ -186,7 +190,7 @@ def main():
     p.add_argument("photo")
     p.add_argument("text", nargs="?", default="The quick brown fox jumps over the lazy dog")
     p.add_argument("--model", default="hand.npz")
-    p.add_argument("--tracer", default="inksight")
+    p.add_argument("--tracer", default=os.path.join(os.environ.get("PENGPT_HOME", ""), "inksight"))
     p.add_argument("--temperature", type=float, default=None, help="default: matched to how unpredictable the photo's ink is to the model")
     p.add_argument("--top_k", type=int, default=5, help="sample among the k likeliest pen moves, which keeps the spelling")
     p.add_argument("--seed", type=int, default=0)
@@ -194,13 +198,15 @@ def main():
     args = p.parse_args()
     t = [time.time()]
     lap = lambda: (t.append(time.time()), t[-1] - t[-2])[1]
-    load_env()
-    for ok, fix in [(os.path.exists(args.photo), f"no file at {args.photo}"),
-                    (os.environ.get("ANTHROPIC_API_KEY"), "set ANTHROPIC_API_KEY (or put it in .env): Claude reads the words")]:
-        if not ok:
-            raise SystemExit(fix)
+    if not os.path.isfile(args.photo):
+        p.error(f"no file at {args.photo}")
+    try:
+        args.model = mini.fetch(args.model)
+    except FileNotFoundError as error:
+        p.error(str(error))
     for f in ("weights.npz", "spm.model"):
-        mini.fetch(f"{args.tracer}/{f}", f"inksight-{f}")
+        if not os.path.isfile(os.path.join(args.tracer, f)):
+            p.error(f"missing {f} in {args.tracer}. See README for local InkSight setup.")
     lap()
     photo, plain = load_photo(args.photo)
     print(f"photo loaded as {photo.width} x {photo.height} grayscale in {lap():.2f}s")

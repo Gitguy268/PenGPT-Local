@@ -1,3 +1,4 @@
+# PenGPT Local includes the offline photo dependencies in dev.
 [project]
 name = "pengpt"
 version = "0.2.0"
@@ -8,9 +9,9 @@ dependencies = ["torch>=2.4", "numpy", "matplotlib", "pyarrow"]
 
 [project.optional-dependencies]
 wandb = ["wandb"]
-dev = ["pytest", "Pillow>=10.1", "scipy"]
+dev = ["pytest", "pengpt[photo]"]
 words = ["transformers"]
-photo = ["Pillow>=10.1", "scipy", "scikit-image", "anthropic", "sentencepiece"]
+photo = ["Pillow>=10.1", "scipy", "scikit-image", "sentencepiece"]
 interp = ["umap-learn", "scipy"]
 eval = ["transformers", "Pillow>=10.1"]
 

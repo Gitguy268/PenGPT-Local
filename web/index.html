@@ -1,4 +1,5 @@
 <!doctype html>
+<!-- PenGPT Local adds a standalone handwriting mode. -->
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -74,7 +75,7 @@
   </div>
   <div id="write" data-mode="write"><div class="sheet"><svg id="page" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="handwriting"></svg></div></div>
   <div id="draw" data-mode="draw"></div>
-  <footer><span><span id="status"></span><span id="more" hidden> · <a target="_top">Main demo page</a></span></span><a href="https://github.com/greydanus/pengpt">github.com/greydanus/pengpt</a></footer>
+  <footer><span><span id="status" role="status"></span><span id="more" hidden> · <a target="_top">Main demo page</a></span></span><a href="https://github.com/greydanus/pengpt">github.com/greydanus/pengpt</a></footer>
 </main>
 <div id="wait" role="status" hidden><i></i><span id="eta"></span></div>
 <script type="module" id="pen">
@@ -296,7 +297,7 @@ const tick = () => new Promise(done => {
 export class Pen {
 
   static async load(url, name, report) {
-    const pen = new this(await part(url, name, report))
+    const pen = new this(url instanceof ArrayBuffer ? await npz(url) : await part(url, name, report))
     return accelerate(pen).catch(() => pen)
   }
 
@@ -510,7 +511,8 @@ export class Pen {
   }
 
   async *write(text, writer = '', temperature = 0, topK = null, seed = 0, nAtATime = 2) {
-    const rng = mulberry(seed), texts = text.split(/\s+/).filter(Boolean), bytes = s => new TextEncoder().encode(s).length
+    const rng = mulberry(seed), texts = text.normalize('NFC').split(/\s+/).filter(Boolean), bytes = s => new TextEncoder().encode(s).length
+    if (texts.some(word => bytes(word) > this.max_text_length)) throw new Error(`Each word must fit in ${this.max_text_length} UTF-8 bytes`)
     let prior = [], priorTokens = []
     for (let i = 0; i < texts.length; i += nAtATime) {
       const chunk = texts.slice(i, i + nAtATime)
@@ -746,8 +748,20 @@ if (typeof document !== 'undefined') {
   a snowman with antlers|a turtle with a castle on its back|a duck wearing a top hat|a rocket|a giraffe|a windmill|a robot|a dragon`.split(/[|\n]/)
     const INKS = [[26, 35, 126], [15, 76, 92], [27, 67, 50], [95, 15, 64], [107, 45, 15], [43, 42, 39]]
     const PAD = 0.25, TOP = 0.42, LINE = 0.55, SPACE = 0.16, N = 4
+    const embedded = $('weights')?.textContent
+    if (embedded) {
+      document.title = document.querySelector('h1').textContent = 'PenGPT Local'
+      document.querySelector('nav').hidden = $('another').hidden = $('hand').parentElement.hidden = true
+      MODES.write.text = 'Hello world! Café mañana'
+      MODES.write.about = 'Tiny print · on this device'
+      const link = document.querySelector('footer > a')
+      link.href = 'https://github.com/Gitguy268/PenGPT-Local'
+      link.textContent = 'GitHub'
+    }
     const page = $('page'), text = $('text'), hand = $('hand'), status = $('status')
-    const worker = new Worker(URL.createObjectURL(new Blob([$('pen').textContent], {type: 'text/javascript'})), {type: 'module'})
+    // A classic worker also runs from file:// in browsers that block module workers there.
+    const source = $('pen').textContent.replace(/^export /gm, '')
+    const worker = new Worker(URL.createObjectURL(new Blob([source], {type: 'text/javascript'})))
     const sheets = Array.from({length: N}, () => {
       const div = $('draw').appendChild(Object.assign(document.createElement('div'), {className: 'sheet'}))
       div.innerHTML = '<svg viewBox="-0.62 -0.62 1.24 1.24" role="img"></svg>'
@@ -823,7 +837,16 @@ if (typeof document !== 'undefined') {
 
     function make() {
       const asked = text.value.trim()
-      if (!MODES[mode].ready || !asked) return
+      if (!MODES[mode].ready) return
+      $('save').disabled = !asked
+      if (!asked) {
+        run++
+        queue = []
+        page.replaceChildren()
+        for (const svg of sheets) svg.replaceChildren()
+        status.textContent = ''
+        return
+      }
       pause(false)
       status.textContent = mode === 'write' ? 'writing…' : 'drawing…'
       if (mode === 'write') {
@@ -849,6 +872,7 @@ if (typeof document !== 'undefined') {
     }
 
     function go(next) {
+      if (embedded) next = 'write'
       if (mode) MODES[mode].text = text.value
       mode = next
       run++
@@ -857,10 +881,13 @@ if (typeof document !== 'undefined') {
       for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', a.hash === '#' + mode)
       Object.assign(text, {value: MODES[mode].text, placeholder: MODES[mode].ask, ariaLabel: MODES[mode].ask})
       $('about').textContent = MODES[mode].about
-      wait(!MODES[mode].ready)
+      wait(!MODES[mode].ready, embedded ? 'Loading local pen' : undefined)
       if (MODES[mode].ready) return make()
       status.textContent = ''
-      if (!MODES[mode].asked) worker.postMessage({...MODES[mode].files, file: FILE, id: mode})
+      if (!MODES[mode].asked) {
+        const file = embedded ? Uint8Array.from(atob(embedded), c => c.charCodeAt(0)).buffer : FILE
+        worker.postMessage({...MODES[mode].files, file, id: mode})
+      }
       MODES[mode].asked = MODES[mode].asked || performance.now()
       MODES[mode].told = 0
     }
@@ -879,14 +906,17 @@ if (typeof document !== 'undefined') {
         MODES[m.id].ready = true
         if (m.id === mode) wait(false)
         fast = m.fast
-        if (m.id === 'write') for (const w of ['sam', ...m.writers.filter(w => w !== 'sam')]) hand.add(new Option(w, w))
+        if (m.id === 'write') {
+          for (const w of m.writers) hand.add(new Option(w, w))
+          if (m.writers.includes('sam')) hand.value = 'sam'
+        }
         return m.id === mode && make()
       }
       if (m.id !== run) return
       if (m.points) return mode === 'write' ? place(m.points) : sheets[m.k].innerHTML = strokes(m.points).map(s => `<path d="${path(s)}"/>`).join('')
       drawing = 0
       const how = `${fast ? 'WebAssembly SIMD' : 'plain JavaScript'}, no server`, words = shown.filter(p => p.length).length
-      status.textContent = mode === 'write' ? `${words} word${words === 1 ? '' : 's'} in ${(m.ms / 1000).toFixed(2)} s · ${hand.length.toLocaleString()} hands · ${how}`
+      status.textContent = mode === 'write' ? `${words} word${words === 1 ? '' : 's'} in ${(m.ms / 1000).toFixed(2)} s · ${hand.length.toLocaleString()} hand${hand.length === 1 ? '' : 's'} · ${how}`
         : `${N} drawings in ${(m.ms / 1000).toFixed(1)} s · ${how}`
     }
     worker.onerror = e => status.textContent = `could not start the model: ${e.message || 'this browser cannot run it'}`

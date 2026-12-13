@@ -1,3 +1,4 @@
+# PenGPT Local tests offline loading, photo recognition and synthetic data.
 from dataclasses import asdict
 
 import numpy as np
@@ -236,14 +237,64 @@ def test_a_published_checkpoint_has_the_packed_file_s_writers_in_its_order_and_n
     assert plain["sources"] == names and "optimizer" not in plain and plain["data_config"]["dataset"] == data["dataset"]
 
 
-def test_a_missing_file_is_fetched_from_the_release_under_its_name_there_and_a_file_at_hand_is_left_alone(tmp_path, monkeypatch, capsys):
-    asked = []
-    monkeypatch.setattr(mini, "FETCHED", [])
-    monkeypatch.setattr(mini.urllib.request, "urlretrieve", lambda url, to: (asked.append(url), open(to, "w").write("w"))[0])
-    path = mini.fetch(f"{tmp_path}/inksight/weights.npz", "inksight-weights.npz")
-    assert asked == [f"https://github.com/{mini.REPO}/releases/download/{mini.RELEASE}/inksight-weights.npz"] and open(path).read() == "w"
-    assert not list(tmp_path.glob("inksight/*.part")) and mini.fetch(path, "inksight-weights.npz") == path and len(asked) == 1
-    mini.fetch(f"{tmp_path}/hand.npz")
-    assert asked[-1].endswith("/hand.npz")
-    said = capsys.readouterr().out
-    assert said.count("30 to 60 seconds") == 1 and said.index("30 to 60 seconds") < said.index("downloading it") and mini.FETCHED == ["inksight-weights.npz", "hand.npz"]
+def test_missing_models_stay_offline_and_explicit_paths_win(tmp_path, monkeypatch):
+    import socket
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a: pytest.fail("unexpected DNS lookup"))
+    monkeypatch.setenv("PENGPT_HOME", str(tmp_path))
+    with pytest.raises(FileNotFoundError, match="Missing local model"):
+        mini.Pen("hand.npz")
+    model = tmp_path / "print.npz"
+    model.touch()
+    assert mini.fetch("print.npz") == str(model)
+    assert mini.fetch("tests/fixtures/tiny.model.npz") == "tests/fixtures/tiny.model.npz"
+
+
+def test_photo_reading_requires_agreement():
+    def read(a, b):
+        return hand.consensus([("mono", "", [], a), ("raw", "", [], b)])
+    assert read("Hello", "hello ") == "Hello"
+    assert not read("day", "dry")
+    assert not read("", "")
+    assert not read("two words", "two words")
+
+
+def test_print_bank_and_accent_normalization(tmp_path):
+    from tools.print_bank import bank, GLYPHS
+    from strokes import read_strokes, save_strokes
+    rows = bank(100)
+    assert len({r["label"] for r in rows}) == 100
+    assert set("ñÇ´é") <= GLYPHS.keys()
+    path = tmp_path / "print.hand.parquet"
+    save_strokes(rows, path)
+    assert all(r["strokes"] for r in read_strokes(path))
+    pen = mini.Pen("tests/fixtures/tiny.model.npz")
+    assert np.array_equal(pen.write("Cafe\u0301")[0], pen.write("Café")[0])
+    with pytest.raises(ValueError, match="UTF-8"):
+        pen.write("é" * pen.max_text_length)
+    with pytest.raises(ValueError, match="No strokes"):
+        mini.svg([], tmp_path / "empty.svg")
+
+
+def test_explicit_download_checks_bytes_before_install(tmp_path, monkeypatch):
+    import hashlib
+    from tools import download
+    name = "inksight/weights.npz"
+    path = tmp_path / name
+    requests = []
+
+    def retrieve(url, output):
+        requests.append(url)
+        output.write_bytes(b"fixture")
+
+    monkeypatch.setattr(download.urllib.request, "urlretrieve", retrieve)
+    with pytest.raises(ValueError, match="SHA-256"):
+        download.install(tmp_path, name)
+    assert not path.exists()
+    monkeypatch.setitem(download.FILES, name, hashlib.sha256(b"fixture").hexdigest())
+    download.install(tmp_path, name)
+    download.install(tmp_path, name)
+    assert requests == [download.BASE + "inksight-weights.npz"] * 2
+    path.write_bytes(b"my model")
+    with pytest.raises(ValueError, match="SHA-256"):
+        download.install(tmp_path, name)
+    assert path.read_bytes() == b"my model"

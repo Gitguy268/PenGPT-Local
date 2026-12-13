@@ -1,19 +1,17 @@
+# PenGPT Local resolves weights offline and validates handwriting input.
 import argparse
 import json
 import os
-import subprocess
 import sys
 import time
-import urllib.request
+import unicodedata
 
 import numpy as np
 
 DIRECTIONS = np.array([(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)])
 DOWN, UP, N_BASE = 8, 9, 10
 EPS = np.finfo(np.float32).eps
-REPO, RELEASE = "greydanus/pengpt", "models-2026-11-16"
 FORMAT = 2
-FETCHED = []
 
 
 def rms(x):
@@ -127,19 +125,12 @@ def export(checkpoint, out, bits=8):
                         writers=np.array(c.get("sources", c.get("writers"))), **arrays)
 
 
-def fetch(path, name=None):
-    if not os.path.exists(path):
-        name = name or os.path.basename(path)
-        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        if not FETCHED:
-            print("model weights are missing, so this run downloads them first: expect 30 to 60 seconds more, depending on your connection")
-        FETCHED.append(name)
-        print(f"{path} not found: downloading it from {REPO} release {RELEASE}")
-        try:
-            urllib.request.urlretrieve(f"https://github.com/{REPO}/releases/download/{RELEASE}/{name}", f"{path}.part")
-        except OSError:
-            subprocess.run(["gh", "release", "download", RELEASE, "--repo", REPO, "--pattern", name, "--output", f"{path}.part", "--clobber"], check=True)
-        os.replace(f"{path}.part", path)
+def fetch(path):
+    """Resolve standard asset names locally. Never send missing filenames to a server."""
+    if path in ("print.npz", "hand.npz", "sketch.npz", "siglip-text.npz", "words.npz"):
+        path = os.path.join(os.environ.get("PENGPT_HOME", ""), path)
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"Missing local model {path}. See README for setup or specify a local path.")
     return path
 
 
@@ -295,7 +286,10 @@ class Pen:
         return self.decode(new[new < self.PAD])
 
     def write(self, text, writer="", temperature=0.0, top_k=None, seed=0, n_at_a_time=2):
-        rng, texts, words, prior, prior_tokens = np.random.default_rng(seed), text.split(), [], [], []
+        texts = unicodedata.normalize("NFC", text).split()
+        if any(len(word.encode()) > self.max_text_length for word in texts):
+            raise ValueError(f"Each word must fit in {self.max_text_length} UTF-8 bytes")
+        rng, words, prior, prior_tokens = np.random.default_rng(seed), [], [], []
         for i in range(0, len(texts), n_at_a_time):
             chunk = texts[i:i + n_at_a_time]
             if len(" ".join(prior + chunk).encode()) > self.max_text_length:
@@ -331,6 +325,8 @@ def sheet(drawings, cols, gap=0.3):
 
 
 def svg(words, path, scale=160, pad=0.3, stroke=2.2, color="#1a237e"):
+    if not words:
+        raise ValueError("No strokes to save. Enter some text or try a different prompt.")
     pts = np.concatenate(words)
     lo, hi = pts[:, :2].min(0) - pad, pts[:, :2].max(0) + pad
     lines = []
@@ -355,14 +351,14 @@ def main():
     e.add_argument("--bits", type=int, default=8, help="8 for a handwriting model, 6 for a drawing model")
     w = sub.add_parser("write")
     w.add_argument("text", nargs="?", default="The quick brown fox jumps over the lazy dog")
-    w.add_argument("--model", default="hand.npz", help="downloaded from the GitHub release if it is not there")
+    w.add_argument("--model", help="local weights (print.npz by default, hand.npz for other writers)")
     w.add_argument("--writer", default="", help="a known writer, or a style vector saved by hand.py (me.npy)")
     w.add_argument("--temperature", type=float, default=None, help="0 writes the most likely ink (the default, unless the style file carries its own)")
     w.add_argument("--writers", action="store_true", help="list the writers and exit")
     w.add_argument("--out", default="hand.svg")
     d = sub.add_parser("draw")
     d.add_argument("text", nargs="?", default="cat", help="labels separated by |")
-    d.add_argument("--model", default="sketch.npz", help="downloaded from the GitHub release if it is not there")
+    d.add_argument("--model", default="sketch.npz", help="local drawing weights")
     d.add_argument("--n", type=int, default=6, help="drawings of each label")
     d.add_argument("--source", default="", help="draw in the manner of this source; empty for any")
     d.add_argument("--temperature", type=float, default=0.6, help="0 draws the most likely strokes")
@@ -378,6 +374,15 @@ def main():
     if args.command == "export":
         export(args.checkpoint, args.out, args.bits)
         return print(f"-> {args.out}")
+    try:
+        run(args)
+    except (FileNotFoundError, ValueError) as error:
+        p.error(str(error))
+
+
+def run(args):
+    if args.command == "write" and args.model is None:
+        args.model = "hand.npz" if args.writer and args.writer != "print" else "print.npz"
     pen, t = Pen(args.model), time.time()
     if getattr(args, "writers", False) or getattr(args, "sources", False):
         return print("\n".join(pen.writers[1:]))
@@ -387,10 +392,16 @@ def main():
                     for text in args.text.split("|") for _ in range(args.n)]
         svg(sheet(drawings, args.n), args.out, stroke=1.6, color="#111")
         return print(f"{len(drawings)} drawings in {time.time() - t:.1f}s -> {args.out}")
+    if not args.writer and pen.writers == ["", "print"]:
+        args.writer = "print"
     if args.writer.endswith(".npy"):
         style = np.load(args.writer)
+        if style.shape != (pen.hd * pen.n_head + 1,):
+            raise ValueError("Style vector size does not match the model. Select the model used for photo fitting.")
         args.writer, args.top_k = style[:-1], args.top_k or 5
         args.temperature = args.temperature if args.temperature is not None else float(style[-1])
+    elif args.writer not in pen.writers:
+        raise ValueError(f"Unknown writer {args.writer!r}. Use --writers to list available styles.")
     words = pen.write(args.text, args.writer, args.temperature or 0.0, args.top_k, args.seed)
     svg(layout(words), args.out)
     print(f"{len(words)} words in {time.time() - t:.2f}s -> {args.out}")
