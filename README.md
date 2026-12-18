@@ -126,7 +126,7 @@ Greedy writing of 20 prompts, half with no writer and half with writers 1 to 10,
 |---|---|---|
 | Tests | `pytest tests web/test_web.py`: 94 tests, including the browser's JavaScript pen against the numpy pen | pass |
 | Offline app | [web/e2e.mjs](web/e2e.mjs) in headless Chromium on `PenGPT-Local.html` from file://: draw three words, write in that hand, write again, mix, lined page, SVG, PNG, animated SVG, G-code, plotter SVG, replay, save and open a hand, hand kept after reload | 15 of 15 |
-| Photo in the browser | the same test over http with [sample_print.jpg](static/sample_print.jpg), WebAssembly | read 3 words in 19 s, then wrote in that hand |
+| Photo in the browser | the same test over http with [sample_print.jpg](static/sample_print.jpg), the reader on WebGPU (Apple M4) | read 3 words in 19 s, then wrote in that hand |
 | Hosted app | the same test on gitguy268.github.io, with the photo reader downloaded from Hugging Face | 17 of 17, photo read in 29 s |
 | Released offline app | `PenGPT-Local.html` from the v2.0.0 release, opened from disk, reading [sample.jpg](static/sample.jpg) with the reader from Hugging Face | 17 of 17; 2 of the 3 cursive words misread, which the app asks you to fix |
 | Downloads | Hugging Face files against SHA256SUMS on the server; the model card's quick start in an empty folder; release files against my build | all match |
@@ -143,7 +143,7 @@ Greedy writing of 20 prompts, half with no writer and half with writers 1 to 10,
 |---|---|
 | Windows and Linux | I only ran the app and the command line on macOS. The app is plain HTML and pen.py needs only numpy. |
 | Safari and Firefox | The browser test drives Chromium. |
-| Reading a photo with WebGPU | The headless test read the photo with WebAssembly. |
+| Reading a photo without WebGPU | The test browser had WebGPU, so the photo reader's WebAssembly fallback never ran. |
 | A real pen plotter | I checked that the G-code parses and stays on the page. |
 | Touch and stylus drawing | The browser test draws with a mouse. |
 | Many real hands | Two photos only. |
@@ -155,7 +155,7 @@ There is no open, commercially usable set of pen strokes with many writers: IAM-
 
 1. [tools/distill.py](tools/distill.py) `generate`: the teacher writes 60 two-word texts in each of its 1,192 hands and in 808 more hands made by blending two of its writer vectors. Each hand gets one temperature from 0.3 to 0.8, so some write neatly and some loosely. The words come from ten public-domain Project Gutenberg books, plus numbers and accented words.
 2. `filter`: TrOCR-small reads every word back and only words it reads correctly stay, so the student does not learn the teacher's misspellings. Of 238,852 words, 133,630 (56%) were kept, at least 5 and a median of 68 for each hand. The teacher writes at an x-height of 0.111; the kept ink is scaled to 0.123, the size a drawn or photographed hand arrives at.
-3. `pengpt.py train`: six layers, width 128, four words of one writer a sequence, and the writer dropped half the time, so the model has to pick up the hand from the words it is given. 30,000 steps on the M4's GPU, 3.6 hours in all. I resumed it twice from checkpoints while fixing a GPU memory leak in pengpt.py.
+3. `pengpt.py train`: six layers, width 128, four words of one writer a sequence, and the writer dropped half the time, so the model has to pick up the hand from the words it is given. 30,000 steps on the M4's GPU: 3.6 hours of training, resumed twice from checkpoints while I fixed a GPU memory leak in pengpt.py.
 
 ```sh
 pip install -e '.[dev,eval,formats]'
