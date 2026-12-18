@@ -1,0 +1,20 @@
+PenGPT Local
+Copyright 2026 Sam Greydanus
+Copyright 2026 Lucas Van De Weerd
+
+This is a fork of PenGPT by Sam Greydanus, https://github.com/greydanus/pengpt, under the Apache License 2.0.
+
+The clone model (clone.npz, clone.pt, model.safetensors and its GGUF, ONNX, OpenVINO and MLX copies) was trained on handwriting
+written by PenGPT's handwriting model, hand.pt from the release models-2026-11-16 of greydanus/pengpt (Apache License 2.0).
+That model learned from human handwriting; its datasets are not published.
+
+The photo reader (photo/encoder.onnx, photo/decoder.onnx) is InkSight-Small-p by Google Research,
+https://huggingface.co/Derendering/InkSight-Small-p (Apache License 2.0), converted to ONNX and quantized to 4 bits.
+
+The words the teacher wrote come from public-domain Project Gutenberg books: The Iliad (2199), The Odyssey (1727), Alice's
+Adventures in Wonderland (11), Pride and Prejudice (1342), The Adventures of Sherlock Holmes (1661), Moby Dick (2701),
+Frankenstein (84), A Tale of Two Cities (98), Jane Eyre (1260) and Dracula (345).
+
+microsoft/trocr-small-handwritten read the written words back to drop the ones it could not read. It is not shipped.
+
+The web app loads onnxruntime-web 1.31.1 (MIT, Microsoft) from jsDelivr when a photo is read in the browser.

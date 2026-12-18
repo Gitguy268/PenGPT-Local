@@ -1,6 +1,7 @@
 # PenGPT Local reads and traces photos with InkSight alone.
 import argparse
 import contextlib
+import json
 import os
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from scipy import ndimage
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import pen as mini
 import pengpt as P
+from strokes import to_strokes
 from tracing import PLAIN, TEXT, InkSight, flatten, ink_mask, plain, pick, shrink, standardize, trace_round, variants
 
 
@@ -223,7 +225,9 @@ def main():
     style, temperature = fit_style(pen, texts, [w["points"] for w in words])
     temperature = temperature if args.temperature is None else args.temperature
     np.save(f"{args.out}.npy", np.r_[style, temperature])
-    print(f"style fit in {lap():.1f}s, temperature {temperature:.2f} -> {args.out}.npy")
+    with open(f"{args.out}.json", "w", encoding="utf-8") as f:
+        json.dump({"words": [{"text": w["text"], "strokes": [np.round(s, 4).tolist() for s in to_strokes(w["points"])]} for w in words]}, f)
+    print(f"style fit in {lap():.1f}s, temperature {temperature:.2f} -> {args.out}.npy, and the traced words -> {args.out}.json")
     same, written = (pen.write(s, style, temperature, args.top_k, args.seed) for s in (" ".join(texts), args.text))
     figure(words, same, written, plain).save(f"{args.out}.png")
     mini.svg(mini.layout(written), f"{args.out}.svg", color="#333")

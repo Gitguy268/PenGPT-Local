@@ -1631,7 +1631,9 @@ def train(data_cfg, model_cfg, train_cfg):
     end = min(train_cfg.steps, train_cfg.stop or train_cfg.steps)
     while step < end:
         t0 = time.time()
-        X, C, Y, W = [t.to(device, non_blocking=True) for t in next(batches)]
+        # on MPS a non-blocking copy keeps the numpy batch alive until the GPU is done, and freeing it then needs the GIL:
+        # GPU memory grew to 14.7 GB by step 10k on a 16 GB Mac
+        X, C, Y, W = [t.to(device, non_blocking=device == "cuda") for t in next(batches)]
         t_data += time.time() - t0
         with torch.autocast("cuda", torch.bfloat16, enabled=mixed):
             _, loss = step_model(X, C, Y, W)
@@ -1653,7 +1655,8 @@ def train(data_cfg, model_cfg, train_cfg):
 
         if step % train_cfg.print_every == 0:
             ms = (time.time() - t_print) * 1000 / train_cfg.print_every
-            print(f"step {step} | loss {loss.item():.4f} | {ms:.0f} ms/step | lr x{mult:.3f}")
+            gpu = f" | {torch.mps.driver_allocated_memory() / 1e9:.1f} GB" if device == "mps" else ""
+            print(f"step {step} | loss {loss.item():.4f} | {ms:.0f} ms/step | lr x{mult:.3f}{gpu}")
             if run:
                 run.log({"train_loss_step": loss.item(), "step": step})
             t_print = time.time()

@@ -30,16 +30,16 @@ def picture(points, height=128, pad=24, width=5):
 
 class Reader:
 
-    def __init__(self, device):
+    def __init__(self, device, name=READER):
         from transformers import TrOCRProcessor, VisionEncoderDecoderModel
-        self.device, self.processor = device, TrOCRProcessor.from_pretrained(READER)
-        self.model = VisionEncoderDecoderModel.from_pretrained(READER).to(device).eval()
+        self.device, self.processor = device, TrOCRProcessor.from_pretrained(name)
+        self.model = VisionEncoderDecoderModel.from_pretrained(name).to(device).eval()
 
     @torch.inference_mode()
     def read(self, images, batch=32):
         out = []
         for k in range(0, len(images), batch):
-            pixels = self.processor(images=images[k:k + batch], return_tensors="pt").pixel_values.to(self.device)
+            pixels = self.processor(images=images[k:k + batch], return_tensors="pt").pixel_values.to(self.device, self.model.dtype)
             out += self.processor.batch_decode(self.model.generate(pixels, max_new_tokens=32), skip_special_tokens=True)
         return out
 

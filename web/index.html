@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PenGPT in your browser</title>
+<meta name="description" content="A small pen model that writes any text by hand on your device. It copies a hand from three drawn words or a photo, and every letter comes out a little different.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 24c4-10 7-12 9-6s4 4 6-2 5-6 9 0' fill='none' stroke='%231a237e' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
   :root { --ink: #1a237e; --text: #000; --muted: #666; --line: #e8e8e8; --edge: #bbb; --link: #2a7ae2; }
   * { box-sizing: border-box; }
@@ -50,6 +52,14 @@
   #wait { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 16px; pointer-events: none; color: #444; }
   #wait i { width: 44px; height: 44px; border: 3px solid var(--line); border-top-color: var(--link); border-radius: 50%; animation: turn 0.9s linear infinite; }
   @keyframes turn { to { transform: rotate(360deg); } }
+  #copy { margin: 0 0 14px; }
+  #copy summary { cursor: pointer; color: var(--muted); font-size: 14.5px; }
+  #boxes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 10px 0 4px; }
+  #boxes canvas { display: block; width: 100%; aspect-ratio: 3; border: 1px solid #ccc; border-radius: 4px; background: #fff; touch-action: none; cursor: crosshair; }
+  #boxes input { width: 100%; margin-top: 4px; font: inherit; font-size: 14px; padding: 4px 8px; border: 1px solid var(--edge); border-radius: 4px; }
+  #said { color: var(--muted); font-size: 14.5px; }
+  #out { margin-top: 12px; }
+  @media (max-width: 640px) { #boxes { grid-template-columns: 1fr; } }
   @media (prefers-reduced-motion: reduce) { #wait i { animation-duration: 4s; } }
 </style>
 <main>
@@ -60,12 +70,28 @@
   </header>
   <input id="text" maxlength="600" autocomplete="off" spellcheck="false">
   <div class="controls" data-mode="write">
-    <label>hand <select id="hand" aria-label="hand"></select></label>
+    <label>hand <select id="hand" aria-label="hand"><option value="">my hand</option></select></label>
     <button id="another" type="button">another hand</button>
-    <label class="slide">neat <input id="loose" type="range" min="0" max="0.7" step="0.05" value="0" aria-label="how loose the writing is"> loose</label>
-    <button id="save" type="button">save svg</button>
+    <button id="rewrite" type="button">write again</button>
+    <label class="slide">neat <input id="loose" type="range" min="0" max="0.8" step="0.05" value="0" aria-label="how loose the writing is"> loose</label>
+    <label>mix with <select id="other" aria-label="a second hand to mix in"><option value="-">nobody</option><option value="">my hand</option></select></label>
+    <label class="slide" id="mixing" hidden>a little <input id="amount" type="range" min="0.1" max="0.9" step="0.1" value="0.3" aria-label="how much of the second hand"> a lot</label>
+    <label><input id="wobble" type="checkbox"> wobble</label>
     <button class="pause" type="button">pause</button>
   </div>
+  <details id="copy" data-mode="write">
+    <summary>copy a hand: write a word in each box and type what it says, or read words from a photo</summary>
+    <div id="boxes"></div>
+    <div class="controls">
+      <button id="photo" type="button">from a photo</button>
+      <input id="picture" type="file" accept="image/*" hidden>
+      <button id="clear" type="button">clear</button>
+      <button id="keep" type="button">save hand</button>
+      <button id="open" type="button">open hand</button>
+      <input id="handfile" type="file" accept=".json,application/json" hidden>
+      <span id="said" role="status"></span>
+    </div>
+  </details>
   <div class="controls" data-mode="draw">
     <button id="again" type="button">draw again</button>
     <button id="surprise" type="button">surprise me</button>
@@ -74,6 +100,14 @@
     <label>sparse <input id="ink" type="range" min="0" max="14" step="1" value="0" aria-label="how much ink to use; leftmost lets the model choose"> dense</label>
   </div>
   <div id="write" data-mode="write"><div class="sheet"><svg id="page" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="handwriting"></svg></div></div>
+  <div class="controls" id="out" data-mode="write">
+    <button id="replay" type="button">replay</button>
+    <button id="save" type="button">save svg</button>
+    <button id="png" type="button">save png</button>
+    <button id="movie" type="button">animated svg</button>
+    <button id="gcode" type="button">g-code</button>
+    <button id="plot" type="button">plotter svg</button>
+  </div>
   <div id="draw" data-mode="draw"></div>
   <footer><span><span id="status" role="status"></span><span id="more" hidden> · <a target="_top">Main demo page</a></span></span><a href="https://github.com/greydanus/pengpt">github.com/greydanus/pengpt</a></footer>
 </main>
@@ -151,7 +185,7 @@ export async function npz(buffer) {
 const tails = {}
 
 async function kept(key, make) {
-  const store = await caches.open('pengpt').catch(() => null), hit = store && await store.match(key)
+  const store = await globalThis.caches?.open('pengpt').catch(() => null), hit = store && await store.match(key)
   if (hit) return new Uint8Array(await hit.arrayBuffer())
   const bytes = await make()
   if (store) {
@@ -302,7 +336,7 @@ export class Pen {
   }
 
   constructor(z) {
-    Object.assign(this, {pen_rotary: false, label_drop: 0, hint: 0, format: 1, vector: 0, encoder: null}, JSON.parse(z.meta.data[0]))
+    Object.assign(this, {pen_rotary: false, label_drop: 0, hint: 0, format: 1, vector: 0, encoder: null, max_words: 4}, JSON.parse(z.meta.data[0]))
     if (this.format > FORMAT) throw new Error(`this model is in format ${this.format} and this file reads up to format ${FORMAT}`)
     const w = this.w = {}
     for (const [k, a] of Object.entries(z)) {
@@ -310,7 +344,7 @@ export class Pen {
       w[k] = a.shape.length === 2 ? {q: a.data, s: z[k + '.scale'].data, r: a.shape[0], c: a.shape[1]} : a.data
     }
     this.writers = z.writers.data
-    const m = z.merges.data, n = N_BASE + m.length / 3
+    const m = this.merges = z.merges.data, n = N_BASE + m.length / 3
     Object.assign(this, {PAD: n, END: n + 1, WORD: n + 2, BOS: n + 3})
     this.paths = Array.from({length: n + 4}, (_, i) => i < 8 ? [DIRECTIONS[i]] : [])
     for (let i = 0; i < m.length; i += 3) this.paths[m[i + 2]] = this.paths[m[i]].concat(this.paths[m[i + 1]])
@@ -385,67 +419,79 @@ export class Pen {
     })
   }
 
-  *raw(text, writer = '', prefix = [], temperature = 0, topK = null, rng = Math.random, guidance = null, ink = null, strokes = null, live = null) {
-    const w = this.w, C = this.C, H = this.n_head, set = live || {guidance, ink, strokes}, pushed = () => set.guidance ?? (this.label_drop ? 2 : 1)
+  stream(text, v, prefix) {
+    const n = Math.min(this.max_seq_length, this.block_size)
+    return {text, v, seq: [this.BOS, ...prefix.flatMap(word => [...word, this.WORD, this.WORD])], t: 0, n, px: 0, py: 0,
+            K: this.layers.map(() => new Float32Array(n * this.C)), V: this.layers.map(() => new Float32Array(n * this.C))}
+  }
+
+  advance(s, want) {
+    const w = this.w, C = this.C, H = this.n_head, t = s.t, tok = s.seq[t]
+    s.px += this.deltas[tok][0]
+    s.py += this.deltas[tok][1]
+    const e = row(w['tok_emb.weight'], tok)
+    if (this.bands) {
+      const B = this.bands, feats = new Float32Array(4 * B)
+      for (let k = 0; k < B; k++) {
+        feats[k] = Math.sin(s.px * this.freq[k])
+        feats[B + k] = Math.cos(s.px * this.freq[k])
+        feats[2 * B + k] = Math.sin(s.py * this.freq[k])
+        feats[3 * B + k] = Math.cos(s.py * this.freq[k])
+      }
+      add(e, matvec(w['pen_pos_proj.weight'], feats))
+    }
+    const x0 = rms(e), [cos, sin] = this.rotary(t, s.px, s.py), x = x0.slice()
+    this.layers.forEach((L, i) => {
+      const a0 = w['resid_scale'][i], b0 = w['x0_scale'][i]
+      for (let d = 0; d < C; d++) x[d] = a0 * x[d] + b0 * x0[d]
+      const a = rms(x), kv = matvec(L['attn.kv'], a)
+      const q = headnorm(matvec(L['attn.q'], a), L['attn.q_norm'], H), k = headnorm(kv.subarray(0, C), L['attn.k_norm'], H)
+      rotate(q, cos, sin, H)
+      rotate(k, cos, sin, H)
+      s.K[i].set(k, t * C)
+      s.V[i].set(kv.subarray(C), t * C)
+      add(x, matvec(L['attn.proj'], attend(q, s.K[i], s.V[i], t + 1, H)))
+      const cq = headnorm(matvec(L['cross_attn.q'], rms(x)), L['cross_attn.q_norm'], H), told = s.cross[i]
+      add(x, matvec(L['cross_attn.proj'], attend(cq, told.K, told.V, told.n, H)))
+      const h = matvec(L['fc'], rms(x))
+      for (let d = 0; d < h.length; d++) h[d] = Math.max(h[d], 0) ** 2
+      add(x, matvec(L['fc_out'], h))
+    })
+    s.t = t + 1
+    if (!want) return null
+    const l = matvec(w['head.weight'], rms(x))
+    let top = -Infinity, total = 0
+    for (let i = 0; i < l.length; i++) top = Math.max(top, l[i] = 15 * Math.tanh(l[i] / 15))
+    for (let i = 0; i < l.length; i++) total += Math.exp(l[i] - top)
+    return l.map(u => u - top - Math.log(total))
+  }
+
+  // mix = [text, writer, prefix, amount] blends in a second hand's log-probabilities, as pen.py does
+  *raw(text, writer = '', prefix = [], temperature = 0, topK = null, rng = Math.random, guidance = null, ink = null, strokes = null, live = null, mix = null) {
+    const set = live || {guidance, ink, strokes}, pushed = () => set.guidance ?? (this.label_drop ? 2 : 1)
     if (pushed() !== 1 && !this.label_drop) throw new Error('guidance needs a model trained with --label_drop; this one was not')
     const clip = n => n == null ? null : Math.min(99, Math.max(0, Math.round(n)))
-    const v = this.style(writer)
-    const seq = [this.BOS, ...prefix.flatMap(word => [...word, this.WORD, this.WORD])], given = seq.length
-    const n = Math.min(this.max_seq_length, this.block_size)
-    const texts = (live ? this.label_drop : pushed() !== 1) ? [text, ''] : [text], S = texts.length
-    const K = this.layers.map(() => texts.map(() => new Float32Array(n * C))), V = this.layers.map(() => texts.map(() => new Float32Array(n * C)))
-    let cross, asked
+    const hands = (mix ? [[text, writer, prefix, 1 - mix[3]], mix] : [[text, writer, prefix, 1]]).filter(h => h[3])
+    const two = live ? this.label_drop : pushed() !== 1
+    const streams = hands.map(([t, wr, p]) => (two ? [t, ''] : [t]).map(u => this.stream(u, this.style(wr), p))), every = streams.flat()
+    let asked
     const told = () => {
       const want = this.hint ? [clip(set.ink == null ? null : 2 * set.ink), clip(set.strokes)] : []
       if (String(want) === asked) return
       const digits = want.flatMap(n => n == null ? [null, null] : [Math.floor(n / 10), n % 10])
       const hints = digits.map((d, k) => [this.max_text_length + this.text_end - 4 + k, 258 + 10 * k + d]).filter((_, k) => digits[k] != null)
-      ;[cross, asked] = [texts.map(t => this.context(t, v, hints)), String(want)]
+      for (const s of every) s.cross = this.context(s.text, s.v, hints)
+      asked = String(want)
     }
-    const feats = new Float32Array(4 * this.bands)
-    let px = 0, py = 0
-    for (let t = 0; t < n - 1; t++) {
+    told()
+    for (const s of every) while (s.t < s.seq.length - 1) this.advance(s, false)
+    while (every.every(s => s.t < s.n - 1)) {
       told()
-      px += this.deltas[seq[t]][0]
-      py += this.deltas[seq[t]][1]
-      const e = row(w['tok_emb.weight'], seq[t])
-      if (this.bands) {
-        for (let k = 0, B = this.bands; k < B; k++) {
-          feats[k] = Math.sin(px * this.freq[k])
-          feats[B + k] = Math.cos(px * this.freq[k])
-          feats[2 * B + k] = Math.sin(py * this.freq[k])
-          feats[3 * B + k] = Math.cos(py * this.freq[k])
-        }
-        add(e, matvec(w['pen_pos_proj.weight'], feats))
-      }
-      const x0 = rms(e), [cos, sin] = this.rotary(t, px, py), xs = cross.map(() => x0.slice())
-      this.layers.forEach((L, i) => {
-        const a0 = w['resid_scale'][i], b0 = w['x0_scale'][i]
-        xs.forEach((x, s) => {
-          for (let d = 0; d < C; d++) x[d] = a0 * x[d] + b0 * x0[d]
-          const a = rms(x), kv = matvec(L['attn.kv'], a)
-          const q = headnorm(matvec(L['attn.q'], a), L['attn.q_norm'], H), k = headnorm(kv.subarray(0, C), L['attn.k_norm'], H)
-          rotate(q, cos, sin, H)
-          rotate(k, cos, sin, H)
-          K[i][s].set(k, t * C)
-          V[i][s].set(kv.subarray(C), t * C)
-          add(x, matvec(L['attn.proj'], attend(q, K[i][s], V[i][s], t + 1, H)))
-          const cq = headnorm(matvec(L['cross_attn.q'], rms(x)), L['cross_attn.q_norm'], H), told = cross[s][i]
-          add(x, matvec(L['cross_attn.proj'], attend(cq, told.K, told.V, told.n, H)))
-          const h = matvec(L['fc'], rms(x))
-          for (let d = 0; d < h.length; d++) h[d] = Math.max(h[d], 0) ** 2
-          add(x, matvec(L['fc_out'], h))
-        })
+      const parts = streams.map(h => {
+        const l = h.map(s => this.advance(s, true))
+        return l.length === 1 ? l[0] : l[1].map((u, i) => u + pushed() * (l[0][i] - u))
       })
-      if (t < given - 1) continue
-      const logp = xs.map(x => {
-        const l = matvec(w['head.weight'], rms(x))
-        let top = -Infinity, total = 0
-        for (let i = 0; i < l.length; i++) top = Math.max(top, l[i] = 15 * Math.tanh(l[i] / 15))
-        for (let i = 0; i < l.length; i++) total += Math.exp(l[i] - top)
-        return l.map(u => u - top - Math.log(total))
-      })
-      const mixed = S === 1 ? logp[0] : logp[1].map((u, i) => u + pushed() * (logp[0][i] - u))
+      const f = Math.fround, mixed = parts.length === 1 ? parts[0] : parts[0].map((u, i) => f(f(f(hands[0][3]) * u) + f(f(hands[1][3]) * parts[1][i])))
       let next = 0
       if (temperature > 0) {
         const floor = topK ? Float32Array.from(mixed).sort()[mixed.length - topK] : -Infinity
@@ -456,7 +502,7 @@ export class Pen {
       } else {
         for (let i = 1; i < mixed.length; i++) if (mixed[i] > mixed[next]) next = i
       }
-      seq.push(next)
+      for (const s of every) s.seq.push(next)
       yield next
       if (next === this.END) return
     }
@@ -510,21 +556,96 @@ export class Pen {
     yield this.decode(tokens)
   }
 
-  async *write(text, writer = '', temperature = 0, topK = null, seed = 0, nAtATime = 2) {
+  // words in a hand to copy, [{text, strokes}] in model units, as [text, tokens] pairs
+  like(words) {
+    return words.filter(w => w.text.trim() && w.strokes.some(s => s.length))
+      .map(w => [w.text.normalize('NFC'), encode(w.strokes.flatMap(s => s.length ? [...s.flatMap(([x, y]) => [x, y, 1]), ...s[s.length - 1], 0] : []), this.grid, this.merges)])
+  }
+
+  // the words of like that fit before words, whose ink so far is tokens: under the byte limit, under 60% of the context, and no more
+  // words on the page than in training
+  primed(like, words, tokens) {
+    const bytes = s => new TextEncoder().encode(s).length, texts = [], kept = []
+    let roomText = this.max_text_length - bytes(words.join(' '))
+    let roomTokens = Math.floor(0.6 * Math.min(this.max_seq_length, this.block_size)) - tokens.reduce((n, t) => n + t.length + 2, 0)
+    for (const [text, tok] of like) {
+      if (texts.length + words.length >= this.max_words) break
+      if (bytes(text) + 1 <= roomText && tok.length + 2 <= roomTokens) {
+        texts.push(text)
+        kept.push(tok)
+        roomText -= bytes(text) + 1
+        roomTokens -= tok.length + 2
+      }
+    }
+    return [texts, kept]
+  }
+
+  // like: [text, tokens] words in the hand to copy. mix: [writer, like, amount] blends in a second hand
+  async *write(text, writer = '', temperature = 0, topK = null, seed = 0, nAtATime = 2, like = [], mix = null) {
     const rng = mulberry(seed), texts = text.normalize('NFC').split(/\s+/).filter(Boolean), bytes = s => new TextEncoder().encode(s).length
     if (texts.some(word => bytes(word) > this.max_text_length)) throw new Error(`Each word must fit in ${this.max_text_length} UTF-8 bytes`)
+    const call = (chunk, prior, priorTokens, k) => {
+      const turn = words => words.length ? [...words.slice(k % words.length), ...words.slice(0, k % words.length)] : []
+      const [given, ink] = this.primed(turn(like), [...prior, ...chunk], priorTokens)
+      let other = null
+      if (mix) {
+        const [theirs, theirInk] = this.primed(turn(mix[1]), [...prior, ...chunk], priorTokens)
+        other = [[...theirs, ...prior, ...chunk].join(' '), mix[0], [...theirInk, ...priorTokens], mix[2]]
+      }
+      return this.tokens([...given, ...prior, ...chunk].join(' '), writer, [...ink, ...priorTokens], temperature, topK, rng, null, null, null, null, other)
+    }
+    // copying: one word after up to max_words - 1 of the hand's words, as the gates measured; the words read take turns
+    const copying = like.length > 0 || Boolean(mix && mix[1].length)
+    if (copying) nAtATime = 1
     let prior = [], priorTokens = []
     for (let i = 0; i < texts.length; i += nAtATime) {
       const chunk = texts.slice(i, i + nAtATime)
-      if (bytes([...prior, ...chunk].join(' ')) > this.max_text_length) [prior, priorTokens] = [[], []]
-      let tokens = this.tokens([...prior, ...chunk].join(' '), writer, priorTokens, temperature, topK, rng)
-      for (const word of chunk.slice(tokens.length)) tokens.push(this.tokens(word, writer, [], temperature, topK, rng)[0] || [])
+      if (copying || bytes([...prior, ...chunk].join(' ')) > this.max_text_length) [prior, priorTokens] = [[], []]
+      let tokens = call(chunk, prior, priorTokens, i)
+      for (const word of chunk.slice(tokens.length)) tokens.push(call([word], [], [], i)[0] || [])
       tokens = tokens.slice(0, chunk.length)
       for (const t of tokens) yield this.decode(t)
       await tick()
       ;[prior, priorTokens] = tokens.every(t => t.length) ? [chunk.slice(-1), tokens.slice(-1)] : [[], []]
     }
   }
+}
+
+const LOOKUP = {'1,0': 0, '1,1': 1, '0,1': 2, '-1,1': 3, '-1,0': 4, '-1,-1': 5, '0,-1': 6, '1,-1': 7}
+const rint = x => {
+  const f = Math.floor(x), d = x - f
+  return d > 0.5 ? f + 1 : d < 0.5 ? f : f % 2 === 0 ? f : f + 1
+}
+
+// one word's pen points [x, y, down, ...] as tokens: the grid walk of pengpt.ScribeTokenizer, then its merges in order
+export function encode(points, grid, merges = []) {
+  let out = [], cx = 0, cy = 0
+  const down = [], n = points.length / 3
+  for (let i = 0; i < n; i++) if (points[3 * i + 2] === 1) down.push(i)
+  down.forEach((i, j) => {
+    const hop = !i || points[3 * i - 1] !== 1, last = j === down.length - 1 || down[j + 1] !== i + 1
+    const x = rint(points[3 * i] / grid), y = rint(points[3 * i + 1] / grid), dx = x - cx, dy = y - cy
+    const long = Math.max(Math.abs(dx), Math.abs(dy)), short = Math.min(Math.abs(dx), Math.abs(dy))
+    const minor = k => -Math.floor((long - 2 * k * short) / (2 * long))
+    for (let k = 0; k < long; k++) {
+      const step = minor(k + 1) - minor(k)
+      out.push(LOOKUP[[Math.sign(dx) * (Math.abs(dx) === long ? 1 : step), Math.sign(dy) * (Math.abs(dy) === long ? 1 : step)].join()])
+    }
+    if (hop) out.push(DOWN)
+    if (last) out.push(UP)
+    ;[cx, cy] = [x, y]
+  })
+  for (let k = 0; k < merges.length; k += 3) {
+    const a = merges[k], b = merges[k + 1], next = []
+    for (let i = 0; i < out.length; i++) {
+      if (i + 1 < out.length && out[i] === a && out[i + 1] === b) {
+        next.push(merges[k + 2])
+        i++
+      } else next.push(out[i])
+    }
+    out = next
+  }
+  return out
 }
 
 function corners(s, tol) {
@@ -721,7 +842,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       const t0 = performance.now(), rng = mulberry(m.seed || 0)
       for (let k = 0; k < (m.draw || 1); k++) {
         const made = m.draw ? pen.draw(m.text, m.source, m.temperature, m.topK, rng, null, null, null, Object.assign(live, m.tune))
-          : pen.write(m.text, m.writer, m.temperature, m.topK, m.seed)
+          : pen.write(m.text, m.writer, m.temperature, m.topK, m.seed, 2, pen.like(m.like || []), m.mix && [m.mix.writer, pen.like(m.mix.like), m.mix.amount])
         for await (const points of made) {
           if (paused) await new Promise(go => wake = go)
           if (id !== job) return
@@ -751,9 +872,9 @@ if (typeof document !== 'undefined') {
     const embedded = $('weights')?.textContent
     if (embedded) {
       document.title = document.querySelector('h1').textContent = 'PenGPT Local'
-      document.querySelector('nav').hidden = $('another').hidden = $('hand').parentElement.hidden = true
+      document.querySelector('nav').hidden = true
       MODES.write.text = 'Hello world! Café mañana'
-      MODES.write.about = 'Tiny print · on this device'
+      MODES.write.about = 'Copies a hand · on this device'
       const link = document.querySelector('footer > a')
       link.href = 'https://github.com/Gitguy268/PenGPT-Local'
       link.textContent = 'GitHub'
@@ -768,7 +889,7 @@ if (typeof document !== 'undefined') {
       return div.firstChild
     })
     let mode, run = 0, drawing = 0, seed = 0, timer = 0, last = 0, fast = false, paused = false
-    let shown = [], before = [], queue = [], x = 0, ln = 0, width = 8
+    let shown = [], before = [], queue = [], drawn = [], x = 0, ln = 0, width = 8, wseed = 0, wob = null, tilt = 0, tracer = null
 
     function el(name, attrs, parent = page) {
       const e = document.createElementNS(NS, name)
@@ -806,10 +927,11 @@ if (typeof document !== 'undefined') {
       if (!p.length) return
       let lo = Infinity, hi = -Infinity
       for (let i = 0; i < p.length; i += 3) [lo, hi] = [Math.min(lo, p[i]), Math.max(hi, p[i])]
-      if (x > 0 && x + hi - lo > width) [x, ln] = [0, ln + 1]
+      if (x > 0 && x + hi - lo > width) [x, ln, tilt] = [0, ln + 1, wob ? 0.004 * normal(wob) : 0]
       if (ln > 2 && !page.querySelector(`[y1="${ln * LINE}"]`)) rule(ln)
-      for (const points of strokes(p, x - lo, ln * LINE)) {
+      for (const points of strokes(p, x - lo, ln * LINE + (wob ? tilt * x + 0.012 * normal(wob) : 0))) {
         const stroke = el('path', {d: same ? path(points) : ''})
+        drawn.push({stroke, points})
         if (!same) queue.push({stroke, points, n: 0})
       }
       x += hi - lo + SPACE
@@ -838,7 +960,7 @@ if (typeof document !== 'undefined') {
     function make() {
       const asked = text.value.trim()
       if (!MODES[mode].ready) return
-      $('save').disabled = !asked
+      for (const b of $('out').children) b.disabled = !asked
       if (!asked) {
         run++
         queue = []
@@ -850,12 +972,20 @@ if (typeof document !== 'undefined') {
       pause(false)
       status.textContent = mode === 'write' ? 'writing…' : 'drawing…'
       if (mode === 'write') {
+        const other = $('other').value, like = hand.value ? [] : myWords()
+        if ((!hand.value || !other) && !myWords().length) {
+          run++
+          $('copy').open = true
+          return status.textContent = 'write a word in each box below and type what it says, or read words from a photo'
+        }
         width = fits()
         page.style.setProperty('--ink', ink(hand.value))
         page.replaceChildren()
-        ;[before, shown, queue, x, ln] = [shown, [], [], 0, 0]
+        ;[before, shown, queue, drawn, x, ln, tilt, wob] = [shown, [], [], [], 0, 0, 0, $('wobble').checked ? mulberry(wseed + 1) : null]
         for (let k = 0; k < 3; k++) rule(k)
-        return worker.postMessage({...MODES.write.files, file: FILE, id: ++run, text: asked, writer: hand.value, temperature: +$('loose').value, seed: 0})
+        const mix = other === '-' ? null : {writer: other, like: other ? [] : myWords(), amount: +$('amount').value}
+        return worker.postMessage({...MODES.write.files, file: FILE, id: ++run, text: asked, writer: hand.value, like, mix, temperature: +$('loose').value,
+                                   topK: like.length || mix?.like.length ? 5 : null, seed: wseed})
       }
       for (const svg of sheets) svg.innerHTML = ''
       worker.postMessage({...MODES.draw.files, file: FILE, id: drawing = ++run, draw: N, text: asked.toLowerCase(), source: '', temperature: 0.6, seed: seed++, tune: tune()})
@@ -892,6 +1022,466 @@ if (typeof document !== 'undefined') {
       MODES[mode].told = 0
     }
 
+
+    const BOX = {w: 1.5, top: -0.34, bottom: 0.16}, KEY = 'pengpt-hand'
+    const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/'
+    const READER = new URL(new URLSearchParams(location.search).get('photo') || 'https://huggingface.co/Lucasgitguy-co/PenGPT-Local/resolve/main/photo/', location.href).href
+    const mine = (() => {
+      try {
+        return JSON.parse(localStorage.getItem(KEY))
+      } catch {
+        return null
+      }
+    })() || {words: []}
+    while (mine.words.length < 3) mine.words.push({text: '', strokes: []})
+
+    const boxes = [0, 1, 2].map(i => {
+      const div = $('boxes').appendChild(document.createElement('div')), canvas = div.appendChild(document.createElement('canvas'))
+      const input = div.appendChild(Object.assign(document.createElement('input'), {placeholder: `word ${i + 1}`, maxLength: 24, spellcheck: false, autocomplete: 'off'}))
+      canvas.setAttribute('role', 'img')
+      canvas.setAttribute('aria-label', `box ${i + 1}: write one word here`)
+      input.setAttribute('aria-label', `what box ${i + 1} says`)
+      input.addEventListener('input', () => {
+        mine.words[i].text = input.value
+        remember()
+      })
+      const box = {canvas, input, live: null, z: 1}
+      canvas.addEventListener('pointerdown', e => {
+        canvas.setPointerCapture(e.pointerId)
+        mine.words[i].strokes.push(box.live = [at(box, e)])
+        paint(i)
+      })
+      canvas.addEventListener('pointermove', e => {
+        if (!box.live) return
+        for (const c of e.getCoalescedEvents?.() || [e]) box.live.push(at(box, c))
+        paint(i)
+      })
+      for (const end of ['pointerup', 'pointercancel']) canvas.addEventListener(end, () => box.live && remember(box.live = null))
+      return box
+    })
+
+    // a box shows BOX at zoom z: z > 1 when a word from a photo or a file is wider than the box
+    function at(box, e) {
+      const r = box.canvas.getBoundingClientRect()
+      return [+((e.clientX - r.left) / r.width * BOX.w * box.z).toFixed(4), +(box.z * (BOX.top + (e.clientY - r.top) / r.height * (BOX.bottom - BOX.top))).toFixed(4)]
+    }
+
+    function paint(i) {
+      const box = boxes[i], {canvas} = box, r = canvas.getBoundingClientRect(), k = devicePixelRatio || 1
+      if (!r.width) return
+      if (!box.live) box.z = Math.max(1, ...mine.words[i].strokes.flat().map(q => (q[0] + 0.05) / BOX.w))
+      canvas.width = Math.round(r.width * k)
+      canvas.height = Math.round(r.height * k)
+      const g = canvas.getContext('2d'), sx = canvas.width / BOX.w / box.z, y = v => (v / box.z - BOX.top) / (BOX.bottom - BOX.top) * canvas.height
+      const line = (v, dash) => {
+        g.setLineDash(dash)
+        g.beginPath()
+        g.moveTo(0, y(v))
+        g.lineTo(canvas.width, y(v))
+        g.stroke()
+      }
+      Object.assign(g, {lineWidth: k, strokeStyle: '#9ec5e8'})
+      line(0, [])
+      line(-0.123, [4 * k, 4 * k])
+      g.setLineDash([])
+      Object.assign(g, {lineWidth: Math.max(k, 0.0135 * sx), strokeStyle: '#1a237e', lineCap: 'round', lineJoin: 'round'})
+      for (const st of mine.words[i].strokes) {
+        g.beginPath()
+        st.forEach(([u, v], j) => j ? g.lineTo(u * sx, y(v)) : g.moveTo(u * sx, y(v)))
+        if (st.length === 1) g.lineTo(st[0][0] * sx + 0.5, y(st[0][1]))
+        g.stroke()
+      }
+    }
+
+    function sync() {
+      boxes.forEach((b, i) => {
+        b.input.value = mine.words[i].text
+        paint(i)
+      })
+    }
+
+    function remember() {
+      try {
+        localStorage.setItem(KEY, JSON.stringify(mine))
+      } catch {}
+      const n = myWords().length
+      $('said').textContent = n ? `${n} word${n === 1 ? '' : 's'} to copy` : ''
+      if (n && hand.value) {
+        hand.value = ''
+        hand.dispatchEvent(new Event('change'))
+      }
+      if (!hand.value || !$('other').value) {
+        clearTimeout(timer)
+        timer = setTimeout(make, 600)
+      }
+    }
+
+    function use(words) {
+      mine.words = words.map(w => {
+        const left = Math.min(...w.strokes.flat().map(q => q[0])) - 0.05
+        return {text: w.text, strokes: w.strokes.map(st => st.map(([u, v]) => [+(u - left).toFixed(4), v]))}
+      })
+      while (mine.words.length < 3) mine.words.push({text: '', strokes: []})
+      hand.value = ''
+      if (+$('loose').value === 0) $('loose').value = 0.5
+      $('copy').open = true
+      sync()
+      remember()
+    }
+
+    // the words to copy, each starting at x = 0 as the training words do
+    function myWords() {
+      return mine.words.filter(w => w.text.trim() && w.strokes.some(st => st.length)).map(w => {
+        const x0 = w.strokes.find(st => st.length)[0][0]
+        return {text: w.text.trim(), strokes: w.strokes.filter(st => st.length).map(st => st.map(([u, v]) => [u - x0, v]))}
+      })
+    }
+
+    function normal(rng) {
+      return Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng())
+    }
+
+    function download(blob, name) {
+      const a = Object.assign(document.createElement('a'), {href: URL.createObjectURL(blob), download: name})
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+    }
+
+    function finish() {
+      for (const q of queue) q.stroke.setAttribute('d', path(q.points))
+      queue = []
+    }
+
+    function still() {
+      finish()
+      const css = 'line{stroke:#bccadb;stroke-width:.008}path{fill:none;stroke:' + ink(hand.value) + ';stroke-width:.0135;stroke-linecap:round;stroke-linejoin:round}'
+      const [, , w, h] = page.getAttribute('viewBox').split(' ').map(Number)
+      return [page.outerHTML.replace('>', ` width="${Math.round(w * 160)}" height="${Math.round(h * 160)}"><style>${css}</style>`), w * 160, h * 160]
+    }
+
+    function movie(speed = 1.2) {
+      finish()
+      const [x0, y0, w, h] = page.getAttribute('viewBox').split(' ').map(Number)
+      let clock = 0
+      const paths = drawn.map(({points}) => {
+        let len = 0
+        for (let i = 1; i < points.length; i++) len += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1])
+        const took = Math.max(0.04, len / speed), out = `<path class="i" pathLength="1" style="animation-duration:${took.toFixed(2)}s;animation-delay:${clock.toFixed(2)}s" d="${path(points)}"/>`
+        clock += took + 0.06
+        return out
+      })
+      const lines = [...page.querySelectorAll('line')].map(l => l.outerHTML).join('')
+      return `<svg xmlns="${NS}" viewBox="${x0} ${y0} ${w} ${h}" width="${Math.round(w * 160)}" height="${Math.round(h * 160)}"><style>.i{stroke-dasharray:1;stroke-dashoffset:1;` +
+        'animation-name:w;animation-timing-function:linear;animation-fill-mode:forwards}@keyframes w{to{stroke-dashoffset:0}}</style>' +
+        `<rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#fff"/><g stroke="#bccadb" stroke-width="0.008">${lines}</g>` +
+        `<g fill="none" stroke="${ink(hand.value)}" stroke-width="0.0135" stroke-linecap="round" stroke-linejoin="round">${paths.join('')}</g></svg>`
+    }
+
+    // each stroke in mm from the top left of an A4 page: an x-height of 3.5 mm, smaller if the writing would not fit (pen.py paper)
+    function paper(size = [210, 297], margin = 15, xheight = 3.5) {
+      finish()
+      const lo = [Infinity, Infinity], hi = [-Infinity, -Infinity]
+      for (const {points} of drawn) for (const q of points) for (const d of [0, 1]) [lo[d], hi[d]] = [Math.min(lo[d], q[d]), Math.max(hi[d], q[d])]
+      const k = Math.min(xheight / 0.123, ...[0, 1].map(d => (size[d] - 2 * margin) / Math.max(hi[d] - lo[d], 1e-9)))
+      return drawn.map(({points}) => {
+        const st = points.map(q => [(q[0] - lo[0]) * k + margin, (q[1] - lo[1]) * k + margin])
+        return st.length > 1 ? st : [st[0], [st[0][0] + 0.1, st[0][1] + 0.1]]
+      })
+    }
+
+    function gcode(size = [210, 297]) {
+      const out = ['; PenGPT Local', 'G21', 'G90', 'G0 Z2'], f = n => n.toFixed(2)
+      for (const st of paper(size)) {
+        out.push(`G0 X${f(st[0][0])} Y${f(size[1] - st[0][1])}`, 'G1 Z0 F800', ...st.slice(1).map(([u, v]) => `G1 X${f(u)} Y${f(size[1] - v)} F1500`), 'G0 Z2')
+      }
+      return [...out, 'G0 X0 Y0', ''].join('\n')
+    }
+
+    function plotter(size = [210, 297]) {
+      const paths = paper(size).map(st => '<path d="M' + st.map(([u, v]) => `${u.toFixed(2)} ${v.toFixed(2)}`).join(' L') + '"/>').join('')
+      return `<svg xmlns="${NS}" width="${size[0]}mm" height="${size[1]}mm" viewBox="0 0 ${size[0]} ${size[1]}">` +
+        `<g fill="none" stroke="black" stroke-width="0.4" stroke-linecap="round" stroke-linejoin="round">${paths}</g></svg>`
+    }
+
+    // --- reading handwriting from a photo: hand.py find_words, then the InkSight tracer in ONNX Runtime Web
+    function label(mask, W, H, eight) {
+      const lab = new Int32Array(W * H), stack = new Int32Array(W * H)
+      let n = 0
+      for (let i = 0; i < W * H; i++) {
+        if (!mask[i] || lab[i]) continue
+        let top = 0
+        lab[stack[top++] = i] = ++n
+        while (top) {
+          const p = stack[--top], x = p % W, y = (p - x) / W
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const u = x + dx, v = y + dy, q = v * W + u
+              if ((dx || dy) && (eight || !dx || !dy) && u >= 0 && v >= 0 && u < W && v < H && mask[q] && !lab[q]) lab[stack[top++] = q] = n
+            }
+          }
+        }
+      }
+      return [lab, n]
+    }
+
+    // binary dilation by a rows x cols rectangle, centred as scipy centres it
+    function dilate(mask, W, H, rows, cols) {
+      const pass = (src, len, step, lines, across, size) => {
+        const out = new Uint8Array(src.length), a = Math.floor(size / 2), b = size - 1 - a
+        for (let l = 0; l < lines; l++) {
+          const base = l * across
+          let count = 0
+          for (let i = 0; i < Math.min(b, len); i++) count += src[base + i * step]
+          for (let i = 0; i < len; i++) {
+            if (i + b < len) count += src[base + (i + b) * step]
+            if (i - a - 1 >= 0) count -= src[base + (i - a - 1) * step]
+            out[base + i * step] = count > 0
+          }
+        }
+        return out
+      }
+      return pass(pass(mask, W, 1, H, W, cols), H, W, W, 1, rows)
+    }
+
+    function quantile(sorted, q) {
+      const at = (sorted.length - 1) * q, i = Math.floor(at)
+      return i + 1 < sorted.length ? sorted[i] + (at - i) * (sorted[i + 1] - sorted[i]) : sorted[i]
+    }
+
+    const median = a => quantile([...a].sort((u, v) => u - v), 0.5)
+
+    function findWords(bitmap, most = 5) {
+      const s = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height)), W = Math.max(1, Math.round(bitmap.width * s)), H = Math.max(1, Math.round(bitmap.height * s))
+      const c = Object.assign(document.createElement('canvas'), {width: W, height: H}), g = c.getContext('2d', {willReadFrequently: true})
+      g.drawImage(bitmap, 0, 0, W, H)
+      const rgba = g.getImageData(0, 0, W, H).data, N = W * H, grey = new Float32Array(N), hist = new Float64Array(256)
+      for (let i = 0; i < N; i++) hist[grey[i] = Math.round(0.299 * rgba[4 * i] + 0.587 * rgba[4 * i + 1] + 0.114 * rgba[4 * i + 2])]++
+      let lo = 0, hi = 255
+      for (let n = hist[0]; lo < 254 && n <= 0.01 * N;) n += hist[++lo]
+      for (let n = hist[255]; hi > lo + 1 && n <= 0.01 * N;) n += hist[--hi]
+      for (let i = 0; i < N; i++) grey[i] = Math.min(255, Math.max(0, Math.round((grey[i] - lo) * 255 / (hi - lo))))
+      if (median(grey.filter((_, i) => i % 7 === 0)) < 100) for (let i = 0; i < N; i++) grey[i] = 255 - grey[i]
+      // paper brightness: a 31 x 31 grey closing, so shadows and uneven light divide out
+      const pass = (src, len, step, lines, across, op) => {
+        const out = new Float32Array(src.length)
+        for (let l = 0; l < lines; l++) {
+          for (let i = 0; i < len; i++) {
+            let v = src[l * across + i * step]
+            for (let j = Math.max(0, i - 15); j <= Math.min(len - 1, i + 15); j++) v = op(v, src[l * across + j * step])
+            out[l * across + i * step] = v
+          }
+        }
+        return out
+      }
+      let paperLight = pass(pass(grey, W, 1, H, W, Math.max), H, W, W, 1, Math.max)
+      paperLight = pass(pass(paperLight, W, 1, H, W, Math.min), H, W, W, 1, Math.min)
+      const norm = grey.map((v, i) => Math.min(1, v / Math.max(paperLight[i], 1)))
+      const [weak, nw] = label(norm.map(v => v < 0.8), W, H, false), strong = new Uint8Array(nw + 1)
+      for (let i = 0; i < N; i++) if (norm[i] < 0.55) strong[weak[i]] = 1
+      const mask = Uint8Array.from(weak, k => k > 0 && strong[k])
+      const [lab, n] = label(mask, W, H, true)
+      if (n < 3) return []
+      const area = new Float64Array(n + 1), top = new Int32Array(n + 1).fill(H), bottom = new Int32Array(n + 1)
+      for (let i = 0; i < N; i++) {
+        const k = lab[i], y = Math.floor(i / W)
+        if (!k) continue
+        area[k]++
+        top[k] = Math.min(top[k], y)
+        bottom[k] = Math.max(bottom[k], y + 1)
+      }
+      const mid = median(area.slice(1)), h = median([...area.keys()].filter(k => k && area[k] >= mid).map(k => bottom[k] - top[k]))
+      const tall = dilate(mask, W, H, Math.max(1, Math.floor(0.6 * h)), 1), gaps = []
+      for (let y = 0; y < H; y += 4) {
+        let end = -1
+        for (let x = 0; x < W; x++) {
+          const on = tall[y * W + x], was = x && tall[y * W + x - 1]
+          if (on && !was && end >= 0 && x - end > 0.1 * h && x - end < 4 * h) gaps.push(Math.log(x - end))
+          if (!on && was) end = x
+        }
+      }
+      gaps.sort((a, b) => a - b)
+      let [glo, ghi] = gaps.length ? [quantile(gaps, 0.25), quantile(gaps, 0.9)] : [0, 0]
+      for (let it = 0; it < 20 && ghi > glo; it++) {
+        const near = gaps.filter(v => Math.abs(v - glo) < Math.abs(v - ghi)), far = gaps.filter(v => Math.abs(v - glo) >= Math.abs(v - ghi))
+        if (!near.length || !far.length) break
+        ;[glo, ghi] = [near.reduce((a, b) => a + b) / near.length, far.reduce((a, b) => a + b) / far.length]
+      }
+      const gap = ghi > glo ? Math.min(1.5 * h, Math.max(0.3 * h, Math.exp((glo + ghi) / 2))) : 0.5 * h
+      const [blob, nb] = label(dilate(mask, W, H, Math.max(1, Math.floor(0.12 * h)), Math.max(3, Math.floor(gap))), W, H, false)
+      const box = Array.from({length: nb + 1}, () => [H, 0, W, 0])
+      for (let i = 0; i < N; i++) {
+        if (!mask[i] || !blob[i]) continue
+        const b = box[blob[i]], y = Math.floor(i / W), x = i % W
+        ;[b[0], b[1], b[2], b[3]] = [Math.min(b[0], y), Math.max(b[1], y + 1), Math.min(b[2], x), Math.max(b[3], x + 1)]
+      }
+      const pad = Math.floor(0.3 * h), crops = []
+      for (let k = 1; k <= nb; k++) {
+        const [y0, y1, x0, x1] = box[k]
+        if (y1 <= y0 || Math.min(y0, x0) <= 1 || y1 >= H - 1 || x1 >= W - 1 || y1 - y0 < 0.5 * h || y1 - y0 > 3.2 * h || x1 - x0 < 1.5 * h) continue
+        const Y0 = Math.max(0, y0 - pad), X0 = Math.max(0, x0 - pad), w = Math.min(W, x1 + pad) - X0, ch = Math.min(H, y1 + pad) - Y0
+        const own = new Uint8Array(w * ch)
+        for (let y = 0; y < ch; y++) for (let x = 0; x < w; x++) own[y * w + x] = blob[(Y0 + y) * W + X0 + x] === k && mask[(Y0 + y) * W + X0 + x]
+        // binary_dilation(iterations=2) with the cross: every pixel within two steps
+        let near = own
+        for (let it = 0; it < 2; it++) {
+          const was = near
+          near = was.map((v, i) => v || (i % w && was[i - 1]) || ((i + 1) % w && was[i + 1]) || was[i - w] || was[i + w] ? 1 : 0)
+        }
+        const cv = Object.assign(document.createElement('canvas'), {width: w, height: ch}), cg = cv.getContext('2d'), img = cg.createImageData(w, ch)
+        for (let i = 0; i < w * ch; i++) {
+          const v = Math.round(255 * (near[i] ? norm[(Y0 + Math.floor(i / w)) * W + X0 + i % w] : 1))
+          img.data.set([v, v, v, 255], 4 * i)
+        }
+        cg.putImageData(img, 0, 0)
+        crops.push({canvas: cv, w, h: ch})
+      }
+      return crops.sort((a, b) => b.w - a.w).slice(0, most)
+    }
+
+    async function reader(say) {
+      const ort = await import(ORT + 'ort.webgpu.min.mjs')
+      const get = async name => {
+        const url = new URL(name, READER).href
+        return kept(url, async () => (await fetched(url, (got, total) => total && say(`downloading the photo reader (${name}): ${Math.round(100 * got / total)}%`))).bytes)
+      }
+      const info = JSON.parse(new TextDecoder().decode(await get('inksight.json')))
+      const gpu = !!(await navigator.gpu?.requestAdapter().catch(() => null))
+      const ep = {executionProviders: [gpu ? 'webgpu' : 'wasm']}
+      const enc = await ort.InferenceSession.create(await get('encoder.onnx'), gpu ? {...ep, preferredOutputLocation: 'gpu-buffer'} : ep)
+      const dec = await ort.InferenceSession.create(await get('decoder.onnx'), gpu ? {...ep, preferredOutputLocation: {present_k: 'gpu-buffer', present_v: 'gpu-buffer'}} : ep)
+      return {ort, info, enc, dec, gpu}
+    }
+
+    function detokenize(ink, S) {
+      const out = [], start = 2 * (S + 1)
+      let stroke = []
+      for (let i = 0; i < ink.length;) {
+        if (ink[i] === start) {
+          if (stroke.length) out.push(stroke)
+          stroke = []
+          i++
+        } else if (i + 1 < ink.length && ink[i + 1] !== start) {
+          const x = ink[i], y = ink[i + 1] - (S + 1)
+          if (x >= 0 && x <= S && y >= 0 && y <= S) stroke.push([x, y])
+          i += 2
+        } else i++
+      }
+      if (stroke.length) out.push(stroke)
+      return out
+    }
+
+    async function trace(crop, say) {
+      const {ort, info, enc, dec} = tracer, S = info.SIZE
+      const s = Math.min(1, 1024 / Math.max(crop.w, crop.h), 320 / crop.h), w1 = Math.max(1, Math.round(crop.w * s)), h1 = Math.max(1, Math.round(crop.h * s))
+      const pad = Math.max(0, Math.floor(2.5 * h1) - w1) >> 1, ratio = Math.min(S / (w1 + 2 * pad), S / h1)
+      const w3 = Math.floor((w1 + 2 * pad) * ratio), h3 = Math.floor(h1 * ratio), dx = (S - w3) >> 1, dy = (S - h3) >> 1
+      const c = Object.assign(document.createElement('canvas'), {width: S, height: S}), g = c.getContext('2d', {willReadFrequently: true})
+      g.fillRect(0, 0, S, S)
+      g.fillStyle = '#fff'
+      g.fillRect(dx, dy, w3, h3)
+      g.imageSmoothingQuality = 'high'
+      g.drawImage(crop.canvas, dx + pad * ratio, dy, w1 * ratio, h3)
+      const rgba = g.getImageData(0, 0, S, S).data, px = new Float32Array(3 * S * S)
+      for (let i = 0; i < S * S; i++) for (let ch = 0; ch < 3; ch++) px[ch * S * S + i] = (rgba[4 * i + ch] - 127.5) / 127.5
+      const {cross_k, cross_v} = await enc.run({pixels: new ort.Tensor('float32', px, [1, 3, S, S])})
+      let pk = new ort.Tensor('float32', new Float32Array(0), [info.layers, 1, info.heads, 0, info.head_dim]), pv = pk, tok = 0
+      const out = []
+      for (let i = 0; i < info.MAX_LEN; i++) {
+        const r = await dec.run({token: new ort.Tensor('int64', BigInt64Array.of(BigInt(tok)), [1]), past_k: pk, past_v: pv, cross_k, cross_v})
+        if (i) [pk, pv].forEach(t => t.dispose())
+        ;[pk, pv] = [r.present_k, r.present_v]
+        const l = r.logits.data
+        tok = 0
+        for (let j = 1; j < l.length; j++) if (l[j] > l[tok]) tok = j
+        if (tok === info.EOS) break
+        out.push(tok)
+        if (i % 25 === 24) say(i)
+      }
+      for (const t of [pk, pv, cross_k, cross_v]) t.dispose()
+      const read = out.filter(t => t > 2 && t < info.INK0 - 100).map(t => info.pieces[t]).join('').replace(/▁/g, ' ')
+        .replace(/<0x([0-9A-F]{2})>/g, (_, b) => String.fromCharCode(parseInt(b, 16))).trim()
+      const ink = out.filter(t => t >= info.INK0 && t < info.INK0 + info.N_INK).map(t => t - info.INK0)
+      return {text: read, strokes: detokenize(ink, S).map(st => st.map(([x, y]) => [((x - dx) / ratio - pad) / s, (y - dy) / ratio / s]))}
+    }
+
+    function densify(strokes, step) {
+      const out = []
+      for (const st of strokes) {
+        for (let i = 0; i + 1 < st.length; i++) {
+          const [a, b] = [st[i], st[i + 1]], n = Math.max(1, Math.floor(Math.hypot(b[0] - a[0], b[1] - a[1]) / step))
+          for (let j = 0; j < n; j++) out.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n])
+        }
+        out.push(st[st.length - 1])
+      }
+      return out
+    }
+
+    // tracing.py core_band: the band of y where most of the ink is, the x-height of a lowercase word
+    function coreBand(strokes, frac, bins = 40) {
+      const all = strokes.flat().map(q => q[1]), span = Math.max(...all) - Math.min(...all)
+      const y = densify(strokes, Math.max(span, 1e-6) / 200).map(q => q[1]), lo = Math.min(...y), hi = Math.max(...y), width = (hi - lo) / bins || 1e-9
+      const hist = new Float64Array(bins)
+      for (const v of y) hist[Math.min(bins - 1, Math.floor((v - lo) / width))]++
+      const sm = hist.map((_, i) => ((hist[i - 1] || 0) + hist[i] + (hist[i + 1] || 0)) / 3)
+      let peak = 0
+      for (let i = 1; i < bins; i++) if (sm[i] > sm[peak]) peak = i
+      let a = peak, b = peak
+      while (b + 1 < bins && sm[b + 1] >= frac * sm[peak]) b++
+      while (a > 0 && sm[a - 1] >= frac * sm[peak]) a--
+      return [lo + a * width, lo + (b + 1) * width]
+    }
+
+    // tracing.py baseline: the lowest line that a full x-height of ink sits on
+    function baseline(strokes, text, xh) {
+      const tall = xh * (/\p{Ll}/u.test(text) ? 1 : 2), y = densify(strokes, xh / 20).map(q => q[1]).sort((u, v) => u - v)
+      const upTo = (v, strict) => {
+        let a = 0, b = y.length
+        while (a < b) {
+          const m = (a + b) >> 1
+          if (strict ? y[m] < v : y[m] <= v) a = m + 1
+          else b = m
+        }
+        return a
+      }
+      const bottoms = [], counts = []
+      for (let v = y[0]; v < y[y.length - 1] + xh / 40; v += xh / 40) {
+        bottoms.push(v)
+        counts.push(upTo(v, false) - upTo(v - tall, true))
+      }
+      const most = Math.max(...counts), low = bottoms[counts.findLastIndex(c => c >= 0.95 * most)]
+      return quantile(y.filter(v => v >= low - tall && v <= low), 0.95)
+    }
+
+    // tracing.py standardize: an x-height of 0.123 units and the baseline at y = 0
+    function standardize(words) {
+      const bands = words.filter(w => /\p{Ll}/u.test(w.text)).map(w => coreBand(w.strokes, 0.25)).map(([a, b]) => b - a)
+      const k = bands.length >= 3 ? 0.123 / median(bands) : 0.22 / Math.max(median(words.map(w => {
+        const y = w.strokes.flat().map(q => q[1]).sort((u, v) => u - v)
+        return quantile(y, 0.95) - quantile(y, 0.05)
+      })), 1e-9)
+      return words.map(w => {
+        const x0 = w.strokes[0][0][0], y0 = baseline(w.strokes, w.text, 0.123 / k)
+        return {text: w.text, strokes: w.strokes.map(st => st.map(([u, v]) => [+((u - x0) * k).toFixed(4), +((v - y0) * k).toFixed(4)]))}
+      })
+    }
+
+    async function readPhoto(file) {
+      const say = t => $('said').textContent = t
+      say('finding words in the photo…')
+      const crops = findWords(await createImageBitmap(file, {imageOrientation: 'from-image'}))
+      if (!crops.length) return say('no words found: try a sharp photo of dark ink on light paper, a few lines of writing')
+      tracer = tracer || await reader(say)
+      const found = []
+      for (const [i, crop] of crops.entries()) {
+        if (found.length === 3) break
+        const w = await trace(crop, n => say(`tracing word ${i + 1} of ${crops.length} (${n} steps, ${tracer.gpu ? 'WebGPU' : 'WebAssembly'})…`))
+        if (w.text && !/\s/.test(w.text) && w.strokes.length) found.push(w)
+      }
+      if (!found.length) return say('no word could be traced: try a sharper photo')
+      use(standardize(found))
+      say(`read ${found.map(w => w.text).join(', ')}: fix any word the reader got wrong in its box`)
+    }
+
     worker.onmessage = ({data: m}) => {
       if (m.progress) {
         const owner = Object.values(MODES).find(o => Object.values(o.files).includes(m.progress))
@@ -907,8 +1497,13 @@ if (typeof document !== 'undefined') {
         if (m.id === mode) wait(false)
         fast = m.fast
         if (m.id === 'write') {
-          for (const w of m.writers) hand.add(new Option(w, w))
-          if (m.writers.includes('sam')) hand.value = 'sam'
+          for (const w of m.writers) {
+            hand.add(new Option(w, w))
+            $('other').add(new Option(w, w))
+          }
+          hand.value = myWords().length ? '' : m.writers.includes('sam') ? 'sam' : m.writers[0] ?? ''
+          if (!hand.value && +$('loose').value === 0) $('loose').value = 0.5
+          $('another').hidden = m.writers.length < 2
         }
         return m.id === mode && make()
       }
@@ -916,7 +1511,7 @@ if (typeof document !== 'undefined') {
       if (m.points) return mode === 'write' ? place(m.points) : sheets[m.k].innerHTML = strokes(m.points).map(s => `<path d="${path(s)}"/>`).join('')
       drawing = 0
       const how = `${fast ? 'WebAssembly SIMD' : 'plain JavaScript'}, no server`, words = shown.filter(p => p.length).length
-      status.textContent = mode === 'write' ? `${words} word${words === 1 ? '' : 's'} in ${(m.ms / 1000).toFixed(2)} s · ${hand.length.toLocaleString()} hand${hand.length === 1 ? '' : 's'} · ${how}`
+      status.textContent = mode === 'write' ? `${words} word${words === 1 ? '' : 's'} in ${(m.ms / 1000).toFixed(2)} s · ${(hand.length - 1).toLocaleString()} hand${hand.length === 2 ? '' : 's'} · ${how}`
         : `${N} drawings in ${(m.ms / 1000).toFixed(1)} s · ${how}`
     }
     worker.onerror = e => status.textContent = `could not start the model: ${e.message || 'this browser cannot run it'}`
@@ -925,29 +1520,75 @@ if (typeof document !== 'undefined') {
       clearTimeout(timer)
       timer = setTimeout(make, mode === 'write' ? 250 : 700)
     })
-    for (const id of ['hand', 'loose']) $(id).addEventListener('change', make)
+    hand.addEventListener('change', () => !hand.value && +$('loose').value === 0 && ($('loose').value = 0.5))
+    $('other').addEventListener('change', () => $('mixing').hidden = $('other').value === '-')
+    for (const id of ['hand', 'loose', 'other', 'amount', 'wobble']) $(id).addEventListener('change', make)
+    $('rewrite').addEventListener('click', () => {
+      wseed++
+      make()
+    })
     for (const id of ['guidance', 'ink']) $(id).addEventListener('input', () => drawing === run ? worker.postMessage({tune: tune()}) : make())
     $('again').addEventListener('click', make)
     for (const b of document.querySelectorAll('.pause')) b.addEventListener('click', () => pause(!paused))
     $('another').addEventListener('click', () => {
-      hand.selectedIndex = Math.floor(Math.random() * hand.length)
+      hand.selectedIndex = 1 + Math.floor(Math.random() * (hand.length - 1))
       make()
     })
     $('surprise').addEventListener('click', () => {
       text.value = IDEAS[Math.floor(Math.random() * IDEAS.length)]
       make()
     })
-    $('save').addEventListener('click', () => {
-      const css = 'line{stroke:#bccadb;stroke-width:.008}path{fill:none;stroke:' + ink(hand.value) + ';stroke-width:.0135;stroke-linecap:round;stroke-linejoin:round}'
-      const [, , w, h] = page.getAttribute('viewBox').split(' ').map(Number)
-      const out = page.outerHTML.replace('>', ` width="${Math.round(w * 160)}" height="${Math.round(h * 160)}"><style>${css}</style>`)
-      const a = Object.assign(document.createElement('a'), {href: URL.createObjectURL(new Blob([out], {type: 'image/svg+xml'})), download: 'hand.svg'})
-      a.click()
-      URL.revokeObjectURL(a.href)
+    $('save').addEventListener('click', () => download(new Blob([still()[0]], {type: 'image/svg+xml'}), 'hand.svg'))
+    $('png').addEventListener('click', () => {
+      const [svg, w, h] = still(), img = new Image()
+      img.onload = () => {
+        const c = Object.assign(document.createElement('canvas'), {width: Math.round(2 * w), height: Math.round(2 * h)}), g = c.getContext('2d')
+        g.fillStyle = '#fff'
+        g.fillRect(0, 0, c.width, c.height)
+        g.drawImage(img, 0, 0, c.width, c.height)
+        c.toBlob(b => download(b, 'hand.png'))
+      }
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+    })
+    $('movie').addEventListener('click', () => download(new Blob([movie()], {type: 'image/svg+xml'}), 'hand-replay.svg'))
+    $('gcode').addEventListener('click', () => download(new Blob([gcode()], {type: 'text/plain'}), 'hand.gcode'))
+    $('plot').addEventListener('click', () => download(new Blob([plotter()], {type: 'image/svg+xml'}), 'hand-plotter.svg'))
+    $('replay').addEventListener('click', () => {
+      queue = drawn.map(({stroke, points}) => (stroke.setAttribute('d', ''), {stroke, points, n: 0}))
+      pause(false)
+    })
+    $('copy').addEventListener('toggle', sync)
+    $('clear').addEventListener('click', () => {
+      mine.words = [0, 1, 2].map(() => ({text: '', strokes: []}))
+      sync()
+      remember()
+    })
+    $('keep').addEventListener('click', () => download(new Blob([JSON.stringify({words: myWords()})], {type: 'application/json'}), 'hand.json'))
+    $('open').addEventListener('click', () => $('handfile').click())
+    $('handfile').addEventListener('change', async e => {
+      const f = e.target.files[0]
+      e.target.value = ''
+      if (!f) return
+      try {
+        const words = JSON.parse(await f.text()).words
+        if (!Array.isArray(words) || !words.length || !words.every(w => typeof w.text === 'string' && Array.isArray(w.strokes))) throw new Error()
+        use(words.map(w => ({text: w.text.slice(0, 24), strokes: w.strokes.map(st => st.map(([u, v]) => [+u, +v]).filter(q => q.every(Number.isFinite)))})))
+      } catch {
+        $('said').textContent = 'that file is not a saved hand'
+      }
+    })
+    $('photo').addEventListener('click', () => $('picture').click())
+    $('picture').addEventListener('change', e => {
+      const f = e.target.files[0]
+      e.target.value = ''
+      if (f) readPhoto(f).catch(err => $('said').textContent = `could not read the photo: ${err.message || err}`)
     })
     addEventListener('resize', () => {
       clearTimeout(timer)
-      timer = setTimeout(() => mode === 'write' && Math.abs(fits() - width) > 0.3 && make(), 300)
+      timer = setTimeout(() => {
+        sync()
+        if (mode === 'write' && Math.abs(fits() - width) > 0.3) make()
+      }, 300)
     })
     addEventListener('hashchange', () => go(location.hash === '#draw' ? 'draw' : 'write'))
 

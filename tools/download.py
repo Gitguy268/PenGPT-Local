@@ -14,9 +14,11 @@ FILES = {
     "sketch.npz": "096c56ab634897bd500ed67aa80692e4edcf9fed697ed9beb1beebfb0fa5ce2a",
     "siglip-text.npz": "a32a7afd5c091144cb37d5357f1df7b727611b11dd146282ea7e78104c64e1b4",
     "pengpt.npz": "d678fc79c86344f17cfa1419e3ec76ee151dfd7f153026188ec445d101bfd288",
+    "hand.pt": "b63ab502931cd0fde18d4086b8df627abc20c222186953c0576aabc7b8e63082",
 }
 GROUPS = {"write": ["hand.npz"], "photo": ["hand.npz", "inksight/spm.model", "inksight/weights.npz"],
-          "draw": ["sketch.npz", "siglip-text.npz"], "web": ["pengpt.npz"]}
+          "draw": ["sketch.npz", "siglip-text.npz"], "web": ["pengpt.npz"],
+          "teacher": ["hand.pt"]}
 
 
 def verify(path, expected):
