@@ -127,6 +127,10 @@ Greedy writing of 20 prompts, half with no writer and half with writers 1 to 10,
 | Tests | `pytest tests web/test_web.py`: 94 tests, including the browser's JavaScript pen against the numpy pen | pass |
 | Offline app | [web/e2e.mjs](web/e2e.mjs) in headless Chromium on `PenGPT-Local.html` from file://: draw three words, write in that hand, write again, mix, lined page, SVG, PNG, animated SVG, G-code, plotter SVG, replay, save and open a hand, hand kept after reload | 15 of 15 |
 | Photo in the browser | the same test over http with [sample_print.jpg](static/sample_print.jpg), WebAssembly | read 3 words in 19 s, then wrote in that hand |
+| Hosted app | the same test on gitguy268.github.io, with the photo reader downloaded from Hugging Face | 17 of 17, photo read in 29 s |
+| Released offline app | `PenGPT-Local.html` from the v2.0.0 release, opened from disk, reading [sample.jpg](static/sample.jpg) with the reader from Hugging Face | 17 of 17; 2 of the 3 cursive words misread, which the app asks you to fix |
+| Downloads | Hugging Face files against SHA256SUMS on the server; the model card's quick start in an empty folder; release files against my build | all match |
+| CI | GitHub Actions on Ubuntu, Python 3.12 | 94 passed |
 | Writing speed in the browser | a 12-word note in a copied hand, WebAssembly on an M4 | 0.74 s |
 | Photo on the command line | `hand.py` on both sample photos, then `pen.py write --like` | 8 and 7 words traced |
 | Formats | [tools/formats.py](tools/formats.py) `check`, 20 prompts against PyTorch | see Results |
