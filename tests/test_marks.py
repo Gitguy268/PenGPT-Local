@@ -78,3 +78,11 @@ def test_learning_keeps_the_style_in_the_hand_file_and_only_that_model_uses_it(t
     path.write_text(json.dumps(kept))
     assert mini.hand_of(pen, str(path))[0] == ""
     assert "another model" in capsys.readouterr().out
+
+
+def test_grow_keeps_the_weights_and_adds_places():
+    from tools.grow import grow
+    old = torch.randn(51, 4)
+    c = grow(dict(model={"ctx_pos_emb.weight": old}, data_config=dict(text_end=True), model_config={}, optimizer=[1]), "x", 8, 640, 96)
+    new = c["model"]["ctx_pos_emb.weight"]
+    assert new.shape == (97, 4) and torch.equal(new[:51], old) and c["step"] == 0 and c["optimizer"] == []
