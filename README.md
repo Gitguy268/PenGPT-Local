@@ -15,7 +15,7 @@ Any text in your own handwriting, written on your device. Draw three words or sh
 
 </div>
 
-This is a fork of Sam Greydanus's [PenGPT](https://github.com/greydanus/pengpt), a small transformer that writes with pen strokes one move at a time. Version 2 adds a 1,995,276-parameter model I trained on an Apple M4 to copy a hand. It reads a few of your words as ink, then writes new text in that hand. Each pen move is sampled, so writing the same word twice gives two different words, the way a person writes. It does not paste your letters back.
+This is a fork of Sam Greydanus's [PenGPT](https://github.com/greydanus/pengpt), a small transformer that writes with pen strokes one move at a time. It adds a @@PARAMS@@-parameter model I trained to copy a hand. It reads a few of your words as ink, then writes new text in that hand. Give it twelve or more words and it can also learn the hand, which takes about 15 seconds and gets closer. Each pen move is sampled, so writing the same word twice gives two different words, the way a person writes. It does not paste your letters back.
 
 The model runs in the page, in plain numpy, or in ONNX Runtime, OpenVINO, MLX and a GGUF file. Nothing is sent anywhere: the app keeps your hand in the browser's storage, and the command line reads and writes a plain JSON file.
 
@@ -24,9 +24,13 @@ The model runs in the page, in plain numpy, or in ONNX Runtime, OpenVINO, MLX an
 | | In the app | On the command line |
 |---|---|---|
 | Copy a hand you draw | three boxes with a baseline and an x-height guide | `--like hand.json` |
+| Learn a hand | add words up to 24, then learn my hand | `inference/hand.py learn hand.json --model clone.npz` |
 | Copy a hand from a photo | from a photo (a 4-bit InkSight, 274 MB, downloaded when you use it) | `inference/hand.py photo.jpg` saves `hand.json` |
 | A new version each time | write again | `--seed` |
 | Mix two hands | mix with, from a little to a lot | `--mix other.json:0.5`, or a learned hand from `--writers` |
+| Accents and symbols | é ü ñ ç å ø € ¿ ¡ and quotes | the same |
+| Pen pressure | lines that get thinner in fast and upward strokes | the same |
+| A font of your hand | | `python -m tools.font hand.json --model clone.npz --out my-hand.ttf` |
 | Lined page | ruled lines, wobble, save svg or png | `--page` |
 | Pen plotter | g-code and a plotter svg, A4 in mm | `--gcode`, `--plotter`, `--paper` |
 | Replay | replay, animated svg | `--animate` |
@@ -56,6 +60,16 @@ python inference/hand.py my-note.jpg --model clone.npz --out me
 python inference/pen.py write "Back at six" --like me.json --page --animate --out back.svg
 python inference/pen.py write "Back at six" --like me.json --gcode back.gcode --plotter back-plot.svg
 ```
+
+With twelve words or more in the file, let the model learn the hand first. Only 128 numbers change, and they are saved in the same file, so `--like me.json` uses them from then on:
+
+```sh
+python inference/hand.py learn me.json --model clone.npz
+pip install -e '.[font]'
+python -m tools.font me.json --model clone.npz --name "My hand" --out my-hand.ttf
+```
+
+The font has three versions of every character and switches between them while you type, in apps that support contextual alternates.
 
 Use your own hand, or one you have permission to reproduce. Do not use it for signatures or to pass writing off as someone else's.
 
@@ -177,16 +191,14 @@ The books are listed in [NOTICE](NOTICE); download them as plain text from guten
 
 Things I would like to add next. None of these are built.
 
-- A handwriting font with many versions of each letter (OpenType `rand`), for apps that only take fonts
-- Line width from stylus pressure, and a fountain pen look
-- More languages and scripts
+- Line width from real stylus pressure, and a fountain pen look
+- Scripts other than Latin, and the letters ß, æ and œ
 - A long page that drifts and tires like a real hand, with the odd crossing-out
 - Ghost ink that suggests the next words while you write on a tablet
 - Neaten my notes: rewrite a photo of messy notes in the same hand, tidier
 - Fill in cards, letters and PDF forms
 - Plugins for tldraw, Excalidraw and Obsidian, and an MCP tool
 - An installable PWA, and CoreML and LiteRT exports
-- A short on-device fine-tune on 50 of your words
 - The same copying for drawings, with the sketch model
 - An invisible watermark in generated ink
 

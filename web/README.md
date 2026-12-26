@@ -1,8 +1,8 @@
 # PenGPT in a browser
 
 Both packed models in a browser tab, with no server and no libraries, in two files: `index.html`, the page and all of its code, and
-`pengpt.npz`, the weights. The code is `inference/pen.py` again in plain JavaScript, with one 37-line WebAssembly kernel
-(`matvec.wat`) for the matrix products. It gives the tokens the numpy pen gives. Handwriting takes about a millisecond a token on a
+`pengpt.npz`, the weights. The code is `inference/pen.py` again in plain JavaScript, with a small WebAssembly file
+(`matvec.wat`) for the matrix products, forwards to write and backwards to learn a hand. It gives the tokens the numpy pen gives. Handwriting takes about a millisecond a token on a
 laptop and a drawing about ten.
 
 ```bash
@@ -66,7 +66,7 @@ Draw!, TU-Berlin and SEVA as `--labels`.
 
 ```
 index.html    the page and its code: both models, the reader of typed words, and the worker they run in
-matvec.wat    the WebAssembly kernel, kept in index.html as base64
+matvec.wat    the two WebAssembly kernels, kept in index.html as base64
 words.py      makes the reader of typed words and pengpt.npz
-test_web.py   the page's pen against the numpy pen, under node: the same tokens, and the same curves from them
+test_web.py   the page's pen against the numpy pen, under node: the same tokens, the same curves, line widths and style gradients
 ```
