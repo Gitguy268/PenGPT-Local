@@ -28,6 +28,7 @@ await page.goto(url)
 await page.waitForFunction(() => document.getElementById('hand').length > 1, null, {timeout: 120000})
 await page.click('#copy summary')
 const draw = async (i, word) => {
+  await page.waitForFunction(i => document.querySelectorAll('#boxes canvas').length > i, i)  // built a moment after the panel opens
   const canvas = (await page.$$('#boxes canvas'))[i]
   await canvas.scrollIntoViewIfNeeded()
   const box = await canvas.boundingBox(), y = f => box.y + box.height * f
