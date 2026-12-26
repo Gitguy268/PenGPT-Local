@@ -69,6 +69,9 @@ def gguf_arrays(path):
     return out
 
 
+TYPED = str.maketrans("‘’‚“”„–—", "'''\"\"\"--")  # a hand makes no difference between these
+
+
 def rms(x):
     return x / np.sqrt(np.einsum("...i,...i->...", x, x)[..., None] / x.shape[-1] + EPS)
 
@@ -393,7 +396,7 @@ class Pen:
 
     def write(self, text, writer="", temperature=0.0, top_k=None, seed=0, n_at_a_time=2, like=(), mix=None):
         """like: (text, tokens) words in the hand to copy, from Pen.like. mix: (writer, like, amount) blends in a second hand."""
-        texts = unicodedata.normalize("NFC", text).split()
+        texts = unicodedata.normalize("NFC", text).translate(TYPED).split()
         if any(len(word.encode()) > self.max_text_length for word in texts):
             raise ValueError(f"Each word must fit in {self.max_text_length} UTF-8 bytes")
         rng, words, prior, prior_tokens = np.random.default_rng(seed), [], [], []
@@ -581,10 +584,24 @@ def main():
         p.error(str(error))
 
 
+def learned(pen, hand):
+    """The style that `hand.py learn` or the app put in a hand .json, "" when there is none. It is a place among one model's styles, so
+    `for` holds the start of that model's own unknown style and a style learned with another model is left out."""
+    if "style" not in hand:
+        return ""
+    style, base = np.array(hand["style"], np.float32), pen.w["writer_emb.weight"][0]
+    if style.shape != base.shape or not np.allclose(hand.get("for", []), base[:len(hand.get("for", [])) or 1], atol=0.03):
+        print("this hand was learned with another model, so only its words are read; learn it again with `hand.py learn`")
+        return ""
+    return style
+
+
 def hand_of(pen, writer):
     """A writer name, a .npy style from hand.py or a hand .json, as (writer, copied words, temperature the style file asks for)."""
     if writer.endswith(".json"):
-        return "", pen.like(writer), None
+        with open(writer, encoding="utf-8") as f:
+            hand = json.load(f)
+        return learned(pen, hand), pen.like(hand["words"]), None
     if writer.endswith(".npy"):
         style = np.load(writer)
         if style.shape != (pen.hd * pen.n_head + 1,):

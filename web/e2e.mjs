@@ -1,4 +1,4 @@
-// End-to-end check of the page in Chromium: draw three words, write in that hand, mix, write again, every export, a saved hand, a photo.
+// End-to-end check of the page in Chromium: draw three words, write in that hand, mix, write again, every export, a saved hand, learning, a photo.
 // node web/e2e.mjs <page url> [photo.jpg]   (playwright-core from PLAYWRIGHT or installed beside this file; a browser binary from CHROMIUM)
 import fs from 'node:fs'
 import os from 'node:os'
@@ -27,15 +27,17 @@ const save = async id => {
 await page.goto(url)
 await page.waitForFunction(() => document.getElementById('hand').length > 1, null, {timeout: 120000})
 await page.click('#copy summary')
-for (const [i, word] of ['mum', 'nun', 'man'].entries()) {
-  const box = await (await page.$$('#boxes canvas'))[i].boundingBox()
-  const y = f => box.y + box.height * f
+const draw = async (i, word) => {
+  const canvas = (await page.$$('#boxes canvas'))[i]
+  await canvas.scrollIntoViewIfNeeded()
+  const box = await canvas.boundingBox(), y = f => box.y + box.height * f
   await page.mouse.move(box.x + box.width * 0.1, y(0.68))
   await page.mouse.down()
   for (let k = 0; k <= 60; k++) await page.mouse.move(box.x + box.width * (0.1 + 0.5 * k / 60), y(0.68 - 0.25 * Math.abs(Math.sin(k / 60 * 3 * Math.PI))))
   await page.mouse.up()
-  await (await page.$$('#boxes input'))[i].fill(word)
+  if (word) await (await page.$$('#boxes input'))[i].fill(word)
 }
+for (const [i, word] of ['mum', 'nun', 'man'].entries()) await draw(i, word)
 check(await page.$eval('#hand', s => s.value) === '', 'drawing words picks my hand')
 await page.fill('#text', 'hello there friend')
 await written()
@@ -73,8 +75,23 @@ check(await page.waitForFunction(() => document.querySelector('#boxes input').va
 await page.reload()
 await page.waitForFunction(() => document.getElementById('hand').length > 1, null, {timeout: 120000})
 check(await page.$eval('#hand', s => s.value) === '', 'the hand is kept across visits')
+await page.click('#copy summary')
+check(await page.$eval('#learn', b => b.disabled), 'three words are too few to learn from')
+for (const i of [3, 4, 5]) await draw(i, i === 5 ? '' : 'mum')
+check(await page.$$eval('#boxes input', a => a[5].value) === 'over' && (await page.$$('#boxes > div:not([hidden])')).length === 9, 'a drawn word gets the suggested text, and a new row of boxes opens')
+const began = Date.now()
+await page.click('#learn')
+check(await page.waitForFunction(() => /learned$/.test(document.getElementById('said').textContent), null, {timeout: 240000}).then(() => true, () => false), `learns the hand (${Math.round((Date.now() - began) / 1000)} s)`)
+await page.waitForTimeout(700)
+await written()
+const learned = JSON.parse(await save('keep'))
+check(learned.style?.length > 8 && learned.for?.length === 8, 'the saved hand holds what was learned')
+fs.writeFileSync(path.join(out, 'learned.json'), JSON.stringify(learned))
+await draw(6, 'nun')
+check(!JSON.parse(await save('keep')).style, 'a new word drops what was learned')
+await page.setInputFiles('#handfile', path.join(out, 'learned.json'))
+check(await page.waitForFunction(() => /learned$/.test(document.getElementById('said').textContent), null, {timeout: 5000}).then(() => true, () => false), 'open a learned hand')
 if (photo) {
-  await page.click('#copy summary')
   await page.setInputFiles('#picture', photo)
   const t = Date.now()
   await page.waitForFunction(() => /^read |could not|no word/.test(document.getElementById('said').textContent), null, {timeout: 900000})

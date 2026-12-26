@@ -91,3 +91,42 @@ def test_the_browser_pen_encodes_copies_and_mixes_hands_as_the_numpy_pen_does(tm
     assert got["primed"] == [texts, [k.tolist() for k in kept]] and 0 < len(texts) < len(like)
     # a random model never ends a word, so this checks that both write empty words the same way
     assert len(got["words"]) == len(want) and all(np.abs(np.array(g).reshape(-1, 3) - w).max(initial=0) < 1e-5 for g, w in zip(got["words"], want))
+
+
+LEARN = """
+import fs from 'node:fs'
+import {Pen, npz, accelerate} from '%s'
+const job = JSON.parse(fs.readFileSync('%s')), b = fs.readFileSync(job.model)
+const pen = new Pen(await npz(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)))
+const slopes = () => job.words.map(([t, k]) => pen.slope(t, k, Float32Array.from(job.style)))
+const plain = slopes()
+await accelerate(pen)
+const fast = slopes(), out = []
+for await (const s of pen.learn(job.words, 5)) out.push(s.loss)
+console.log(JSON.stringify([plain, fast].map(r => r.map(s => ({...s, grad: [...s.grad]}))).concat([out])))
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_the_browser_learns_a_hand_with_the_gradients_pytorch_gives(tmp_path):
+    from inference import hand
+    page = open("web/index.html", encoding="utf-8").read()
+    (tmp_path / "pen.mjs").write_text(page[page.index('id="pen">') + 9:page.index("</script>")], encoding="utf-8")
+    rng, model = np.random.default_rng(5), "tests/fixtures/tiny.model.npz"
+    pen, texts = mini.Pen(model), ["cat", "of", "house"]
+    points = [mini.to_points([np.cumsum(rng.normal(0, 0.02, (n, 2)), 0) for n in (7, 3)]) for _ in texts]
+    style = pen.w["writer_emb.weight"][0] + rng.normal(0, 0.5, pen.hd * pen.n_head)
+    words = [[t, np.asarray(mini.encode(p, pen.grid, pen.merges)).tolist()] for t, p in zip(texts, points)]
+    (tmp_path / "job.json").write_text(json.dumps(dict(model=model, words=words, style=style.tolist())))
+    out = subprocess.run(["node", "--input-type=module", "-e", LEARN % (tmp_path / "pen.mjs", tmp_path / "job.json")], capture_output=True, text=True)
+    assert not out.stderr, out.stderr
+    plain, fast, losses = json.loads(out.stdout)
+    for got in (plain, fast):
+        for one, text, p in zip(got, texts, points):
+            loss, n, grad = hand.slope(pen, text, p, style)
+            assert one["n"] == n and abs(one["loss"] - loss) < 1e-3 * loss
+            assert np.linalg.norm(np.array(one["grad"]) - grad) < 1e-3 * np.linalg.norm(grad)
+    assert losses[-1] < losses[0]
+    seen = []
+    hand.fit_style(pen, texts, points, steps=5, watch=lambda step, loss: seen.append(loss))
+    assert np.allclose(seen[:5], losses, rtol=2e-3)
