@@ -43,7 +43,7 @@
   #draw .sheet { aspect-ratio: 1; }
   svg { display: block; width: 100%; height: auto; }
   svg path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-  #write path { stroke: var(--ink); stroke-width: 0.0135; }
+  #write path { fill: var(--ink); stroke: var(--ink); stroke-width: 0.004; }
   #write line { stroke: #bccadb; stroke-width: 0.008; }
   #draw path { stroke: #111; stroke-width: 0.011; }
   footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 10px; color: var(--muted); font-size: 14.5px; }
@@ -80,11 +80,12 @@
     <button class="pause" type="button">pause</button>
   </div>
   <details id="copy" data-mode="write">
-    <summary>copy a hand: write a word in each box and type what it says, or read words from a photo</summary>
+    <summary>copy a hand: write the word under each box, or read words from a photo</summary>
     <div id="boxes"></div>
     <div class="controls">
       <button id="photo" type="button">from a photo</button>
       <input id="picture" type="file" accept="image/*" hidden>
+      <button id="learn" type="button" disabled>learn my hand</button>
       <button id="clear" type="button">clear</button>
       <button id="keep" type="button">save hand</button>
       <button id="open" type="button">open hand</button>
@@ -206,6 +207,12 @@ export async function part(url, name, report) {
 }
 
 export const backend = {
+  // the way back through W: the gradient on x from the gradient g on W x
+  vecmat(W, g) {
+    const {q, s, r, c} = W, out = new Float32Array(c)
+    for (let i = 0, o = 0; i < r; i++, o += c) for (let j = 0, k = g[i] * s[i]; j < c; j++) out[j] += k * q[o + j]
+    return out
+  },
   matvec(W, x, out = new Float32Array(W.r)) {
     const {q, s, r, c} = W, c4 = c & ~3
     for (let i = 0, o = 0; i < r; i++, o += c) {
@@ -223,7 +230,7 @@ export const backend = {
   },
 }
 
-const MATVEC = 'AGFzbQEAAAABCgFgBn9/f39/fwADAgEABQMBAAEHEwIGbWVtb3J5AgAGbWF0dmVjAAAKoQIBngIDBH8DewF9IAVBeHEhCAJAA0AgBiAETw0B/QwAAAAAAAAAAAAAAAAAAAAAIQr9DAAAAAAAAAAAAAAAAAAAAAAhC0EAIQcCQANAIAcgCE8NASAAIAdq/QEDACEMIAIgB0ECdGohCSAKIAz9pwH9+gEgCf0ABAD95gH95AEhCiALIAz9qAH9+gEgCf0ABBD95gH95AEhCyAHQQhqIQcMAAsLIAogC/3kASEKIAr9HwAgCv0fAZIgCv0fAiAK/R8DkpIhDQJAA0AgByAFTw0BIA0gACAHaiwAALIgAiAHQQJ0aioCAJSSIQ0gB0EBaiEHDAALCyADIAZBAnRqIA0gASAGQQJ0aioCAJQ4AgAgACAFaiEAIAZBAWohBgwACwsL'
+const MATVEC = 'AGFzbQEAAAABCgFgBn9/f39/fwADAwIAAAUDAQABBxwDBm1lbW9yeQIABm1hdHZlYwAABnZlY21hdAABCsgDAp4CAwR/A3sBfSAFQXhxIQgCQANAIAYgBE8NAf0MAAAAAAAAAAAAAAAAAAAAACEK/QwAAAAAAAAAAAAAAAAAAAAAIQtBACEHAkADQCAHIAhPDQEgACAHav0BAwAhDCACIAdBAnRqIQkgCiAM/acB/foBIAn9AAQA/eYB/eQBIQogCyAM/agB/foBIAn9AAQQ/eYB/eQBIQsgB0EIaiEHDAALCyAKIAv95AEhCiAK/R8AIAr9HwGSIAr9HwIgCv0fA5KSIQ0CQANAIAcgBU8NASANIAAgB2osAACyIAIgB0ECdGoqAgCUkiENIAdBAWohBwwACwsgAyAGQQJ0aiANIAEgBkECdGoqAgCUOAIAIAAgBWohACAGQQFqIQYMAAsLC6UBAgN/AnsCQANAIAYgBE8NASACIAZBAnRqKgIAIAEgBkECdGoqAgCU/RMhCUEAIQcCQANAIAcgBU8NASAAIAdq/QEDACEKIAMgB0ECdGohCCAIIAj9AAQAIAkgCv2nAf36Af3mAf3kAf0LBAAgCCAI/QAEECAJIAr9qAH9+gH95gH95AH9CwQQIAdBCGohBwwACwsgACAFaiEAIAZBAWohBgwACwsL'
 const X = 0, OUT = 1 << 15
 let simd = null
 
@@ -239,7 +246,15 @@ export async function accelerate(pen) {
     p = W.sp + 4 * W.r
     delete W.q
   }
-  const js = backend.js = backend.js || backend.matvec
+  const js = backend.js = backend.js || backend.matvec, back = backend.back = backend.back || backend.vecmat
+  backend.vecmat = (W, g) => {
+    if (W.p === undefined) return back(W, g)
+    const f = new Float32Array(simd.memory.buffer)
+    f.set(g, X)
+    f.fill(0, OUT >> 2, (OUT >> 2) + W.c)
+    simd.vecmat(W.p, W.sp, X, OUT, W.r, W.c)
+    return f.slice(OUT >> 2, (OUT >> 2) + W.c)
+  }
   backend.matvec = (W, x) => {
     if (W.p === undefined) return js(W, x)
     const f = new Float32Array(simd.memory.buffer)
@@ -264,6 +279,13 @@ function rms(x, from = 0, n = x.length - from) {
   const k = 1 / Math.sqrt(ss / n + EPS), out = new Float32Array(n)
   for (let i = 0; i < n; i++) out[i] = x[from + i] * k
   return out
+}
+
+// what rms(x) multiplied x by
+function per(x) {
+  let ss = 0
+  for (const u of x) ss += u * u
+  return 1 / Math.sqrt(ss / x.length + EPS)
 }
 
 function headnorm(x, weight, H) {
@@ -440,26 +462,33 @@ export class Pen {
       }
       add(e, matvec(w['pen_pos_proj.weight'], feats))
     }
-    const x0 = rms(e), [cos, sin] = this.rotary(t, s.px, s.py), x = x0.slice()
+    const x0 = rms(e), [cos, sin] = this.rotary(t, s.px, s.py), x = x0.slice(), tape = s.tape && []  // the tape keeps what slope() needs
     this.layers.forEach((L, i) => {
       const a0 = w['resid_scale'][i], b0 = w['x0_scale'][i]
       for (let d = 0; d < C; d++) x[d] = a0 * x[d] + b0 * x0[d]
       const a = rms(x), kv = matvec(L['attn.kv'], a)
-      const q = headnorm(matvec(L['attn.q'], a), L['attn.q_norm'], H), k = headnorm(kv.subarray(0, C), L['attn.k_norm'], H)
+      const q = matvec(L['attn.q'], a), k = kv.subarray(0, C), m = tape && {a, ka: per(x), rawq: q.slice(), rawk: k.slice(), q, cos, sin}
+      headnorm(q, L['attn.q_norm'], H)
+      headnorm(k, L['attn.k_norm'], H)
       rotate(q, cos, sin, H)
       rotate(k, cos, sin, H)
       s.K[i].set(k, t * C)
       s.V[i].set(kv.subarray(C), t * C)
       add(x, matvec(L['attn.proj'], attend(q, s.K[i], s.V[i], t + 1, H)))
-      const cq = headnorm(matvec(L['cross_attn.q'], rms(x)), L['cross_attn.q_norm'], H), told = s.cross[i]
+      const b = rms(x), cq = matvec(L['cross_attn.q'], b), told = s.cross[i]
+      if (tape) Object.assign(m, {b, kb: per(x), rawcq: cq.slice(), cq})
+      headnorm(cq, L['cross_attn.q_norm'], H)
       add(x, matvec(L['cross_attn.proj'], attend(cq, told.K, told.V, told.n, H)))
-      const h = matvec(L['fc'], rms(x))
-      for (let d = 0; d < h.length; d++) h[d] = Math.max(h[d], 0) ** 2
+      const c = rms(x), h = matvec(L['fc'], c)
+      for (let d = 0; d < h.length; d++) h[d] = Math.max(h[d], 0)
+      if (tape) tape.push(Object.assign(m, {c, kc: per(x), h: h.slice()}))
+      for (let d = 0; d < h.length; d++) h[d] **= 2
       add(x, matvec(L['fc_out'], h))
     })
     s.t = t + 1
     if (!want) return null
-    const l = matvec(w['head.weight'], rms(x))
+    const last = rms(x), l = matvec(w['head.weight'], last)
+    if (tape) s.tape.push(Object.assign(tape, {last, k: per(x), l}))
     let top = -Infinity, total = 0
     for (let i = 0; i < l.length; i++) top = Math.max(top, l[i] = 15 * Math.tanh(l[i] / 15))
     for (let i = 0; i < l.length; i++) total += Math.exp(l[i] - top)
@@ -505,6 +534,122 @@ export class Pen {
       for (const s of every) s.seq.push(next)
       yield next
       if (next === this.END) return
+    }
+  }
+
+  // One word [text, tokens] told the style v: the loss in nats summed over its tokens, their number, and the loss's gradient on v.
+  // The same numbers as PyTorch's autograd on hand.py's fit_style; web/test_web.py holds them together.
+  slope(text, tokens, v) {
+    const w = this.w, C = this.C, H = this.n_head, hd = this.hd, scale = hd ** -0.5, seq = [this.BOS, ...tokens], T = seq.length, back = backend.vecmat
+    const told = this.context(text, v, []), s = {...this.stream(text, v, []), seq, cross: told, tape: []}
+    const at = (a, t) => a.subarray(t * C, (t + 1) * C)
+    // y = rms(x) with k = 1 / its length: the gradient on x from the gradient g on y; headnorm's is the same head by head after its weights
+    const unrms = (y, k, g, from = 0, n = y.length) => {
+      let d = 0
+      for (let i = from; i < from + n; i++) d += y[i] * g[i]
+      for (let i = from; i < from + n; i++) g[i] = k * (g[i] - y[i] * d / n)
+      return g
+    }
+    const unhead = (z, weight, g) => {  // z: the values before headnorm
+      for (let h = 0; h < H; h++) {
+        let ss = 0
+        for (let d = 0; d < hd; d++) ss += z[h * hd + d] ** 2
+        const k = 1 / Math.sqrt(ss / hd + EPS)
+        let dot = 0
+        for (let d = 0; d < hd; d++) dot += z[h * hd + d] * k * (g[h * hd + d] *= weight[d])
+        for (let d = 0; d < hd; d++) g[h * hd + d] = k * (g[h * hd + d] - z[h * hd + d] * k * dot / hd)
+      }
+      return g
+    }
+    // attend(q, K, V, n) gave out: adds the gradients on q, K and V from the gradient g on out
+    const unattend = (q, K, V, n, g, dq, dK, dV) => {
+      const p = new Float32Array(n), toV = new Float32Array(n)
+      for (let h = 0; h < H; h++) {
+        const o = h * hd
+        let top = -Infinity, total = 0, mean = 0
+        for (let j = 0; j < n; j++) {
+          let a = 0, b = 0
+          for (let d = 0, i = j * C + o; d < hd; d++) {
+            a += K[i + d] * q[o + d]
+            b += V[i + d] * g[o + d]
+          }
+          p[j] = a * scale
+          toV[j] = b
+          top = Math.max(top, p[j])
+        }
+        for (let j = 0; j < n; j++) total += p[j] = Math.exp(p[j] - top)
+        for (let j = 0; j < n; j++) mean += (p[j] /= total) * toV[j]
+        for (let j = 0; j < n; j++) {
+          const e = p[j] * (toV[j] - mean) * scale
+          for (let d = 0, i = j * C + o; d < hd; d++) {
+            dq[o + d] += e * K[i + d]
+            dK[i + d] += e * q[o + d]
+            dV[i + d] += p[j] * g[o + d]
+          }
+        }
+      }
+    }
+    let loss = 0
+    const dx = new Float32Array(T * C)
+    for (let t = 0; t < T; t++) {
+      const logp = this.advance(s, true), {last, k, l} = s.tape[t], want = t + 1 < T ? seq[t + 1] : this.END
+      loss -= logp[want]
+      dx.set(unrms(last, k, back(w['head.weight'], logp.map((u, i) => (Math.exp(u) - (i === want)) * (1 - (l[i] / 15) ** 2)))), t * C)
+    }
+    const dv = new Float32Array(C), r0 = rms(v)
+    for (let i = this.n_layer - 1; i >= 0; i--) {
+      const L = this.layers[i], tape = s.tape.map(q => q[i]), n = told[i].n, dK0 = new Float32Array(n * C), dV0 = new Float32Array(n * C)
+      const dK = new Float32Array(T * C), dV = new Float32Array(T * C), dq = new Float32Array(T * C)
+      for (let t = 0; t < T; t++) {
+        const m = tape[t], g = at(dx, t), h = back(L['fc_out'], g)
+        for (let d = 0; d < h.length; d++) h[d] *= 2 * m.h[d]
+        add(g, unrms(m.c, m.kc, back(L['fc'], h)))
+        const dcq = new Float32Array(C)
+        unattend(m.cq, told[i].K, told[i].V, n, back(L['cross_attn.proj'], g), dcq, dK0, dV0)
+        add(g, unrms(m.b, m.kb, back(L['cross_attn.q'], unhead(m.rawcq, L['cross_attn.q_norm'], dcq))))
+        if (i) unattend(m.q, s.K[i], s.V[i], t + 1, back(L['attn.proj'], g), at(dq, t), dK, dV)
+      }
+      const kv = new Float32Array(2 * C)
+      kv.set(unhead(matvec(L['cross_attn.kv'], r0), L['cross_attn.k_norm'], dK0.subarray(0, C)))
+      kv.set(dV0.subarray(0, C), C)
+      add(dv, back(L['cross_attn.kv'], kv))
+      if (!i) break  // nothing below the first layer's cross-attention sees the style
+      for (let t = 0; t < T; t++) {
+        const m = tape[t], g = at(dx, t), sin = m.sin.map(u => -u)
+        rotate(at(dq, t), m.cos, sin, H)
+        rotate(at(dK, t), m.cos, sin, H)
+        kv.set(unhead(m.rawk, L['attn.k_norm'], at(dK, t)))
+        kv.set(at(dV, t), C)
+        const a = back(L['attn.kv'], kv)
+        add(a, back(L['attn.q'], unhead(m.rawq, L['attn.q_norm'], at(dq, t))))
+        add(g, unrms(m.a, m.ka, a))
+        for (let d = 0; d < C; d++) g[d] *= w['resid_scale'][i]
+      }
+    }
+    return {loss, n: T, grad: unrms(r0, per(v), dv)}
+  }
+
+  // hand.py fit_style: Adam on the style of the unknown writer, all the words in every step
+  async *learn(words, steps = 20, lr = 0.3) {
+    words = words.filter(([, tokens]) => tokens.length + 2 < Math.min(this.max_seq_length, this.block_size))
+    const v = this.style('').slice(), m = new Float64Array(v.length), s = new Float64Array(v.length)
+    for (let step = 1; step <= steps; step++) {
+      const g = new Float64Array(v.length)
+      let n = 0, loss = 0
+      for (const [text, tokens] of words) {
+        const one = this.slope(text, tokens, v)
+        n += one.n
+        loss += one.loss
+        for (let d = 0; d < g.length; d++) g[d] += one.grad[d]
+        await tick()
+      }
+      for (let d = 0; d < g.length; d++) {
+        g[d] /= n
+        m[d] = 0.9 * m[d] + 0.1 * g[d]
+        s[d] = 0.999 * s[d] + 0.001 * g[d] * g[d]
+        v[d] -= lr * m[d] / (1 - 0.9 ** step) / (Math.sqrt(s[d] / (1 - 0.999 ** step)) + 1e-8)
+      }
+      yield {step, steps, loss: loss / n, style: v}
     }
   }
 
@@ -582,7 +727,7 @@ export class Pen {
 
   // like: [text, tokens] words in the hand to copy. mix: [writer, like, amount] blends in a second hand
   async *write(text, writer = '', temperature = 0, topK = null, seed = 0, nAtATime = 2, like = [], mix = null) {
-    const rng = mulberry(seed), texts = text.normalize('NFC').split(/\s+/).filter(Boolean), bytes = s => new TextEncoder().encode(s).length
+    const rng = mulberry(seed), texts = text.normalize('NFC').replace(/[‘’‚]/g, "'").replace(/[“”„]/g, '"').replace(/[–—]/g, '-').split(/\s+/).filter(Boolean), bytes = s => new TextEncoder().encode(s).length
     if (texts.some(word => bytes(word) > this.max_text_length)) throw new Error(`Each word must fit in ${this.max_text_length} UTF-8 bytes`)
     const call = (chunk, prior, priorTokens, k) => {
       const turn = words => words.length ? [...words.slice(k % words.length), ...words.slice(0, k % words.length)] : []
@@ -728,6 +873,34 @@ export function spans(p) {
   return out
 }
 
+// pen.py ribbon: the outline of a stroke as a pen leaves it, wider going down and in a bend, thinner going up and at both ends
+export function ribbon(points, width) {
+  const s = points.filter((q, i) => !i || Math.hypot(q[0] - points[i - 1][0], q[1] - points[i - 1][1]) > 1e-9), n = s.length
+  if (n < 2) return Array.from({length: 12}, (_, k) => [s[0][0] + 0.6 * width * Math.cos(k * Math.PI / 6), s[0][1] + 0.6 * width * Math.sin(k * Math.PI / 6)])
+  const size = [], d = []
+  for (let i = 1; i < n; i++) {
+    const u = s[i][0] - s[i - 1][0], v = s[i][1] - s[i - 1][1], l = Math.hypot(u, v)
+    size.push(l)
+    d.push([u / l, v / l])
+  }
+  const t = []
+  let w = []
+  for (let i = 0; i < n; i++) {
+    const a = d[Math.max(i - 1, 0)], b = d[Math.min(i, n - 2)], u = a[0] + b[0], v = a[1] + b[1], l = Math.hypot(u, v)
+    t.push(l > 1e-6 ? [u / l, v / l] : b)
+    const bend = Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1]))) / ((size[Math.max(i - 1, 0)] + size[Math.min(i, n - 2)]) / 2)
+    w.push(0.95 + 0.2 * t[i][1] + 0.35 * bend / (bend + 20))
+  }
+  for (let k = 0; k < 4; k++) w = w.map((v, i) => (w[Math.max(i - 1, 0)] + 2 * v + w[Math.min(i + 1, n - 1)]) / 4)
+  const all = size.reduce((a, b) => a + b, 0), left = [], right = []
+  for (let i = 0, at = 0; i < n; at += size[i++]) {
+    const half = w[i] * width / 2 * (0.6 + 0.4 * Math.min(1, Math.max(0, Math.min(at, all - at)) / 0.03))
+    left.push([s[i][0] - t[i][1] * half, s[i][1] + t[i][0] * half])
+    right.push([s[i][0] + t[i][1] * half, s[i][1] - t[i][0] * half])
+  }
+  return left.concat(right.reverse())
+}
+
 const SPLIT = /'s|'t|'re|'ve|'m|'ll|'d|\p{L}+|\p{N}|[^\s\p{L}\p{N}]+/gu
 const BYTES = (() => {
   const seen = [...Array(256).keys()].filter(b => (b >= 33 && b <= 126) || (b >= 161 && b <= 172) || b >= 174)
@@ -830,16 +1003,28 @@ export class Words {
 
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
   const held = {}, said = new Map(), live = {}
-  let job = 0, paused = false, wake = () => {}
+  let job = 0, paused = false, wake = () => {}, lesson = 0
   const load = (url, name, Kind) => held[name] = held[name] || Kind.load(url, name, (got, total) => postMessage({progress: name, got, total}))
   self.onmessage = async ({data: m}) => {
     try {
       if ('pause' in m) return (paused = m.pause) || wake()
+      if ('learn' in m) {
+        lesson = m.learn
+        if (!lesson) return
+        const pen = await load(m.file, m.model, Pen), whose = [...pen.style('').subarray(0, 8)]
+        for await (const {step, steps, style} of pen.learn(pen.like(m.words))) {
+          if (lesson !== m.learn) return
+          postMessage({lesson, step, steps, whose, style: Array.from(style, u => +u.toFixed(4))})
+        }
+        return
+      }
       if (!m.model) return Object.assign(live, m.tune)
       const id = ++job, [pen, words] = await Promise.all([load(m.file, m.model, Pen), m.words && load(m.file, m.words, Words)])
       if (words) pen.encoder = text => said.get(text) || said.set(text, words.encode(text)).get(text)
       if (m.text === undefined) return postMessage({id: m.id, ready: true, writers: pen.writers.slice(1), fast: !!simd})
-      const t0 = performance.now(), rng = mulberry(m.seed || 0)
+      const t0 = performance.now(), rng = mulberry(m.seed || 0), fits = s => typeof s === 'string' || (s.length === pen.C && (m.whose || []).every((u, i) => Math.abs(u - pen.style('')[i]) < 0.03))
+      if (!m.draw && !fits(m.writer)) m.writer = ''  // learned with another model: only its words are read
+      if (m.mix && !fits(m.mix.writer)) m.mix.writer = ''
       for (let k = 0; k < (m.draw || 1); k++) {
         const made = m.draw ? pen.draw(m.text, m.source, m.temperature, m.topK, rng, null, null, null, Object.assign(live, m.tune))
           : pen.write(m.text, m.writer, m.temperature, m.topK, m.seed, 2, pen.like(m.like || []), m.mix && [m.mix.writer, pen.like(m.mix.like), m.mix.amount])
@@ -851,7 +1036,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       }
       postMessage({id: m.id, done: true, ms: performance.now() - t0})
     } catch (e) {
-      postMessage({id: m.id, error: e.message})
+      postMessage(m.learn ? {lesson: m.learn, error: e.message} : {id: m.id, error: e.message})
     }
   }
 }
@@ -889,7 +1074,7 @@ if (typeof document !== 'undefined') {
       return div.firstChild
     })
     let mode, run = 0, drawing = 0, seed = 0, timer = 0, last = 0, fast = false, paused = false
-    let shown = [], before = [], queue = [], drawn = [], x = 0, ln = 0, width = 8, wseed = 0, wob = null, tilt = 0, tracer = null
+    let shown = [], before = [], queue = [], drawn = [], x = 0, ln = 0, width = 8, wseed = 0, wob = null, tilt = 0, tracer = null, learning = 0, lessons = 0
 
     function el(name, attrs, parent = page) {
       const e = document.createElementNS(NS, name)
@@ -900,6 +1085,9 @@ if (typeof document !== 'undefined') {
     function path(points) {
       return 'M' + points.map(([u, v]) => `${u.toFixed(3)} ${v.toFixed(3)}`).join(' L') + (points.length === 1 ? ' l0.001 0' : '')
     }
+
+    const PEN = 0.0135
+    const inked = points => path(ribbon(points, PEN)) + 'Z'
 
     function strokes(p, dx = 0, dy = 0) {
       return spans(p).map(([a, b]) => Array.from({length: b - a}, (_, i) => [p[3 * (a + i)] + dx, p[3 * (a + i) + 1] + dy]))
@@ -930,7 +1118,7 @@ if (typeof document !== 'undefined') {
       if (x > 0 && x + hi - lo > width) [x, ln, tilt] = [0, ln + 1, wob ? 0.004 * normal(wob) : 0]
       if (ln > 2 && !page.querySelector(`[y1="${ln * LINE}"]`)) rule(ln)
       for (const points of strokes(p, x - lo, ln * LINE + (wob ? tilt * x + 0.012 * normal(wob) : 0))) {
-        const stroke = el('path', {d: same ? path(points) : ''})
+        const stroke = el('path', {d: same ? inked(points) : ''})
         drawn.push({stroke, points})
         if (!same) queue.push({stroke, points, n: 0})
       }
@@ -945,7 +1133,7 @@ if (typeof document !== 'undefined') {
         const s = queue[0], take = Math.min(budget, s.points.length - s.n)
         s.n += take
         budget -= take
-        s.stroke.setAttribute('d', path(s.points.slice(0, s.n)))
+        s.stroke.setAttribute('d', inked(s.points.slice(0, s.n)))
         if (s.n === s.points.length) queue.shift()
       }
       requestAnimationFrame(frame)
@@ -983,8 +1171,8 @@ if (typeof document !== 'undefined') {
         page.replaceChildren()
         ;[before, shown, queue, drawn, x, ln, tilt, wob] = [shown, [], [], [], 0, 0, 0, $('wobble').checked ? mulberry(wseed + 1) : null]
         for (let k = 0; k < 3; k++) rule(k)
-        const mix = other === '-' ? null : {writer: other, like: other ? [] : myWords(), amount: +$('amount').value}
-        return worker.postMessage({...MODES.write.files, file: FILE, id: ++run, text: asked, writer: hand.value, like, mix, temperature: +$('loose').value,
+        const mix = other === '-' ? null : {writer: other || mine.style || '', like: other ? [] : myWords(), amount: +$('amount').value}
+        return worker.postMessage({...MODES.write.files, file: FILE, id: ++run, text: asked, writer: hand.value || mine.style || '', whose: mine.for, like, mix, temperature: +$('loose').value,
                                    topK: like.length || mix?.like.length ? 5 : null, seed: wseed})
       }
       for (const svg of sheets) svg.innerHTML = ''
@@ -1033,21 +1221,36 @@ if (typeof document !== 'undefined') {
         return null
       }
     })() || {words: []}
-    while (mine.words.length < 3) mine.words.push({text: '', strokes: []})
+    // short words that hold every letter, most of them early: a hand is learned from 6 or more of them
+    const ASK = 'The quick brown fox jumps over lazy dogs. What? Kevin 1950 Zebra some little water good! Happy 386 Green fifty about juice Climb 27'.split(' ')
+    const MOST = ASK.length, FEWEST = 6
 
-    const boxes = [0, 1, 2].map(i => {
+    // a new row of boxes appears when the last one is used
+    function grow() {
+      const used = mine.words.findLastIndex(w => w.strokes.some(st => st.length)) + 1
+      while (mine.words.length < Math.min(MOST, 3 * Math.floor(used / 3) + 3)) mine.words.push({text: '', strokes: []})
+      while (boxes.length < mine.words.length) boxes.push(box(boxes.length))
+      boxes.forEach((b, i) => b.canvas.parentElement.hidden = i >= mine.words.length)
+    }
+
+    const boxes = []
+
+    function box(i) {
       const div = $('boxes').appendChild(document.createElement('div')), canvas = div.appendChild(document.createElement('canvas'))
-      const input = div.appendChild(Object.assign(document.createElement('input'), {placeholder: `word ${i + 1}`, maxLength: 24, spellcheck: false, autocomplete: 'off'}))
+      const input = div.appendChild(Object.assign(document.createElement('input'), {placeholder: ASK[i], maxLength: 24, spellcheck: false, autocomplete: 'off'}))
       canvas.setAttribute('role', 'img')
-      canvas.setAttribute('aria-label', `box ${i + 1}: write one word here`)
+      canvas.setAttribute('aria-label', `box ${i + 1}: write ${ASK[i]} here, or another word`)
       input.setAttribute('aria-label', `what box ${i + 1} says`)
       input.addEventListener('input', () => {
         mine.words[i].text = input.value
+        forget()
         remember()
       })
       const box = {canvas, input, live: null, z: 1}
       canvas.addEventListener('pointerdown', e => {
         canvas.setPointerCapture(e.pointerId)
+        if (!mine.words[i].text) mine.words[i].text = input.value = ASK[i]
+        forget()
         mine.words[i].strokes.push(box.live = [at(box, e)])
         paint(i)
       })
@@ -1058,7 +1261,15 @@ if (typeof document !== 'undefined') {
       })
       for (const end of ['pointerup', 'pointercancel']) canvas.addEventListener(end, () => box.live && remember(box.live = null))
       return box
-    })
+    }
+
+    // what was learned belongs to the words it was learned from
+    function forget() {
+      if (learning) worker.postMessage({learn: null})
+      learning = 0
+      delete mine.style
+      delete mine.for
+    }
 
     // a box shows BOX at zoom z: z > 1 when a word from a photo or a file is wider than the box
     function at(box, e) {
@@ -1094,7 +1305,8 @@ if (typeof document !== 'undefined') {
     }
 
     function sync() {
-      boxes.forEach((b, i) => {
+      grow()
+      boxes.slice(0, mine.words.length).forEach((b, i) => {
         b.input.value = mine.words[i].text
         paint(i)
       })
@@ -1105,7 +1317,10 @@ if (typeof document !== 'undefined') {
         localStorage.setItem(KEY, JSON.stringify(mine))
       } catch {}
       const n = myWords().length
-      $('said').textContent = n ? `${n} word${n === 1 ? '' : 's'} to copy` : ''
+      grow()
+      $('learn').disabled = n < FEWEST
+      $('learn').textContent = learning ? 'stop learning' : 'learn my hand'
+      $('said').textContent = !n ? '' : `${n} word${n === 1 ? '' : 's'} to copy` + (mine.style ? ', learned' : n < FEWEST ? `, ${FEWEST - n} more to learn this hand` : n < 12 ? ', learning works best from 12' : '')
       if (n && hand.value) {
         hand.value = ''
         hand.dispatchEvent(new Event('change'))
@@ -1116,12 +1331,14 @@ if (typeof document !== 'undefined') {
       }
     }
 
-    function use(words) {
+    function use(words, learned) {
       mine.words = words.map(w => {
         const left = Math.min(...w.strokes.flat().map(q => q[0])) - 0.05
         return {text: w.text, strokes: w.strokes.map(st => st.map(([u, v]) => [+(u - left).toFixed(4), v]))}
       })
-      while (mine.words.length < 3) mine.words.push({text: '', strokes: []})
+      mine.words = mine.words.slice(0, MOST)
+      forget()
+      Object.assign(mine, learned)
       hand.value = ''
       if (+$('loose').value === 0) $('loose').value = 0.5
       $('copy').open = true
@@ -1148,13 +1365,13 @@ if (typeof document !== 'undefined') {
     }
 
     function finish() {
-      for (const q of queue) q.stroke.setAttribute('d', path(q.points))
+      for (const q of queue) q.stroke.setAttribute('d', inked(q.points))
       queue = []
     }
 
     function still() {
       finish()
-      const css = 'line{stroke:#bccadb;stroke-width:.008}path{fill:none;stroke:' + ink(hand.value) + ';stroke-width:.0135;stroke-linecap:round;stroke-linejoin:round}'
+      const css = 'line{stroke:#bccadb;stroke-width:.008}path{fill:' + ink(hand.value) + ';stroke:' + ink(hand.value) + ';stroke-width:.004;stroke-linecap:round;stroke-linejoin:round}'
       const [, , w, h] = page.getAttribute('viewBox').split(' ').map(Number)
       return [page.outerHTML.replace('>', ` width="${Math.round(w * 160)}" height="${Math.round(h * 160)}"><style>${css}</style>`), w * 160, h * 160]
     }
@@ -1174,7 +1391,7 @@ if (typeof document !== 'undefined') {
       return `<svg xmlns="${NS}" viewBox="${x0} ${y0} ${w} ${h}" width="${Math.round(w * 160)}" height="${Math.round(h * 160)}"><style>.i{stroke-dasharray:1;stroke-dashoffset:1;` +
         'animation-name:w;animation-timing-function:linear;animation-fill-mode:forwards}@keyframes w{to{stroke-dashoffset:0}}</style>' +
         `<rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#fff"/><g stroke="#bccadb" stroke-width="0.008">${lines}</g>` +
-        `<g fill="none" stroke="${ink(hand.value)}" stroke-width="0.0135" stroke-linecap="round" stroke-linejoin="round">${paths.join('')}</g></svg>`
+        `<g fill="none" stroke="${ink(hand.value)}" stroke-width="${PEN}" stroke-linecap="round" stroke-linejoin="round">${paths.join('')}</g></svg>`
     }
 
     // each stroke in mm from the top left of an A4 page: an x-height of 3.5 mm, smaller if the writing would not fit (pen.py paper)
@@ -1250,7 +1467,7 @@ if (typeof document !== 'undefined') {
 
     const median = a => quantile([...a].sort((u, v) => u - v), 0.5)
 
-    function findWords(bitmap, most = 5) {
+    function findWords(bitmap, most = 16) {
       const s = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height)), W = Math.max(1, Math.round(bitmap.width * s)), H = Math.max(1, Math.round(bitmap.height * s))
       const c = Object.assign(document.createElement('canvas'), {width: W, height: H}), g = c.getContext('2d', {willReadFrequently: true})
       g.drawImage(bitmap, 0, 0, W, H)
@@ -1473,7 +1690,7 @@ if (typeof document !== 'undefined') {
       tracer = tracer || await reader(say)
       const found = []
       for (const [i, crop] of crops.entries()) {
-        if (found.length === 3) break
+        if (found.length === 12) break
         const w = await trace(crop, n => say(`tracing word ${i + 1} of ${crops.length} (${n} steps, ${tracer.gpu ? 'WebGPU' : 'WebAssembly'})…`))
         if (w.text && !/\s/.test(w.text) && w.strokes.length) found.push(w)
       }
@@ -1490,6 +1707,13 @@ if (typeof document !== 'undefined') {
         if (M.ready || !total || now - M.told < 2000 || now - M.asked < 500) return
         M.told = now
         return wait(true, `Downloading model weights (takes ~${Math.max(1, Math.round((total - got) / got * (now - M.asked) / 1000))}s)`)
+      }
+      if (m.lesson) {
+        if (m.lesson !== learning) return
+        if (m.error || m.step < m.steps) return $('said').textContent = m.error ? `could not learn: ${m.error}` : `learning your hand: ${m.step} of ${m.steps}`
+        learning = 0
+        Object.assign(mine, {style: m.style, for: m.whose})
+        return remember()
       }
       if (m.error) return wait(false, status.textContent = `could not run the model: ${m.error}`)
       if (m.ready) {
@@ -1558,21 +1782,28 @@ if (typeof document !== 'undefined') {
       pause(false)
     })
     $('copy').addEventListener('toggle', sync)
+    $('learn').addEventListener('click', () => {
+      const on = !learning
+      forget()
+      if (on) worker.postMessage({...MODES.write.files, file: FILE, learn: learning = ++lessons, words: myWords()})
+      remember()
+    })
     $('clear').addEventListener('click', () => {
-      mine.words = [0, 1, 2].map(() => ({text: '', strokes: []}))
+      mine.words = []
+      forget()
       sync()
       remember()
     })
-    $('keep').addEventListener('click', () => download(new Blob([JSON.stringify({words: myWords()})], {type: 'application/json'}), 'hand.json'))
+    $('keep').addEventListener('click', () => download(new Blob([JSON.stringify({words: myWords(), style: mine.style, for: mine.for})], {type: 'application/json'}), 'hand.json'))
     $('open').addEventListener('click', () => $('handfile').click())
     $('handfile').addEventListener('change', async e => {
       const f = e.target.files[0]
       e.target.value = ''
       if (!f) return
       try {
-        const words = JSON.parse(await f.text()).words
+        const {words, style, for: whose} = JSON.parse(await f.text()), numbers = a => Array.isArray(a) && a.every(Number.isFinite)
         if (!Array.isArray(words) || !words.length || !words.every(w => typeof w.text === 'string' && Array.isArray(w.strokes))) throw new Error()
-        use(words.map(w => ({text: w.text.slice(0, 24), strokes: w.strokes.map(st => st.map(([u, v]) => [+u, +v]).filter(q => q.every(Number.isFinite)))})))
+        use(words.map(w => ({text: w.text.slice(0, 24), strokes: w.strokes.map(st => st.map(([u, v]) => [+u, +v]).filter(q => q.every(Number.isFinite)))})), numbers(style) && numbers(whose) ? {style, for: whose} : {})
       } catch {
         $('said').textContent = 'that file is not a saved hand'
       }

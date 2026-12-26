@@ -8,12 +8,17 @@ The clone model (clone.npz, clone.pt, model.safetensors and its GGUF, ONNX, Open
 written by PenGPT's handwriting model, hand.pt from the release models-2026-11-16 of greydanus/pengpt (Apache License 2.0).
 That model learned from human handwriting; its datasets are not published.
 
+The accents and other marks in the training words are drawn by tools/marks.py. Placing them with the model's cross-attention, and the
+shapes of the marks, come from pull request 4 of greydanus/pengpt (Apache License 2.0).
+
 The photo reader (photo/encoder.onnx, photo/decoder.onnx) is InkSight-Small-p by Google Research,
 https://huggingface.co/Derendering/InkSight-Small-p (Apache License 2.0), converted to ONNX and quantized to 4 bits.
 
 The words the teacher wrote come from public-domain Project Gutenberg books: The Iliad (2199), The Odyssey (1727), Alice's
 Adventures in Wonderland (11), Pride and Prejudice (1342), The Adventures of Sherlock Holmes (1661), Moby Dick (2701),
 Frankenstein (84), A Tale of Two Cities (98), Jane Eyre (1260) and Dracula (345).
+The accented words come from Max Havelaar (11024), Die Verwandlung (22367), Faust I (2229), Les Misérables I (17489), Les Trois
+Mousquetaires (13951), Don Quijote (2000), Dom Casmurro (55752), I promessi sposi (45334), Hemsöborna (30078) and Bjørneæt (43781).
 
 microsoft/trocr-small-handwritten read the written words back to drop the ones it could not read. It is not shipped.
 

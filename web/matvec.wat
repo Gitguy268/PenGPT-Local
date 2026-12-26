@@ -34,4 +34,27 @@
                    (f32.mul (local.get $sum) (f32.load (i32.add (local.get $s) (i32.shl (local.get $i) (i32.const 2))))))
         (local.set $q (i32.add (local.get $q) (local.get $c)))
         (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $rows))))
+  ;; the way back: out[j] += sum over i of x[i] s[i] q[i][j]; c is a multiple of 8
+  (func (export "vecmat") (param $q i32) (param $s i32) (param $x i32) (param $out i32) (param $r i32) (param $c i32)
+    (local $i i32) (local $j i32) (local $o i32) (local $k v128) (local $w v128)
+    (block $done
+      (loop $rows
+        (br_if $done (i32.ge_u (local.get $i) (local.get $r)))
+        (local.set $k (f32x4.splat (f32.mul (f32.load (i32.add (local.get $x) (i32.shl (local.get $i) (i32.const 2))))
+                                            (f32.load (i32.add (local.get $s) (i32.shl (local.get $i) (i32.const 2)))))))
+        (local.set $j (i32.const 0))
+        (block $eights
+          (loop $cols
+            (br_if $eights (i32.ge_u (local.get $j) (local.get $c)))
+            (local.set $w (v128.load8x8_s (i32.add (local.get $q) (local.get $j))))
+            (local.set $o (i32.add (local.get $out) (i32.shl (local.get $j) (i32.const 2))))
+            (v128.store (local.get $o) (f32x4.add (v128.load (local.get $o))
+              (f32x4.mul (local.get $k) (f32x4.convert_i32x4_s (i32x4.extend_low_i16x8_s (local.get $w))))))
+            (v128.store offset=16 (local.get $o) (f32x4.add (v128.load offset=16 (local.get $o))
+              (f32x4.mul (local.get $k) (f32x4.convert_i32x4_s (i32x4.extend_high_i16x8_s (local.get $w))))))
+            (local.set $j (i32.add (local.get $j) (i32.const 8)))
+            (br $cols)))
+        (local.set $q (i32.add (local.get $q) (local.get $c)))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
         (br $rows)))))

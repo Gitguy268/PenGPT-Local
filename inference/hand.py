@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 
 import numpy as np
 import torch
@@ -106,7 +107,8 @@ def trace_words(tracer, crops, h, n=8, enough=5):
     return words, len(good)
 
 
-def fit_style(pen, texts, points, steps=30, lr=0.3):
+def told(pen, texts, points):
+    """f(style) -> (logits, the tokens they should give), for these words told that style, with the pen's weights frozen in PyTorch."""
     cfg = P.ModelConfig(n_layer=pen.n_layer, n_head=pen.n_head, n_embd=pen.hd * pen.n_head, pen_pos_bands=pen.bands, pen_rotary=pen.pen_rotary,
                         n_sources=len(pen.writers), vocab_size=pen.BOS + 1, block_size=pen.block_size,
                         context_vocab_size=len(pen.w["ctx_emb.weight"]), context_block_size=len(pen.w["ctx_pos_emb.weight"]))
@@ -123,18 +125,58 @@ def fit_style(pen, texts, points, steps=30, lr=0.3):
     xy = model.pen_deltas[X].cumsum(1)
     rotary = P.pen_rotary_tables(torch.arange(n), xy, pen.hd) if pen.pen_rotary else P.rotary_tables(n, pen.hd, "cpu")
     x, (c, mask) = model.embed(X, xy), model.encode_context(C)
-    v = model.source_emb.weight[0].clone().requires_grad_(True)
+    return lambda v: (model.logits(x, torch.cat([P.rms_norm(v).expand(len(X), 1, -1), c[:, 1:]], 1), mask, rotary), Y)
+
+
+def slope(pen, text, points, style):
+    """One word's loss in nats, its number of tokens and the loss's gradient on the style: what the app's Pen.slope works out by hand."""
+    v = torch.tensor(np.asarray(style), dtype=torch.float32, requires_grad=True)
+    logits, Y = told(pen, [text], [points])(v)
+    loss = F.cross_entropy(logits.transpose(1, 2), Y, ignore_index=P.IGNORE_INDEX, reduction="sum")
+    loss.backward()
+    return loss.item(), int((Y != P.IGNORE_INDEX).sum()), v.grad.numpy()
+
+
+def fit_style(pen, texts, points, steps=20, lr=0.3, watch=None):
+    f, v = told(pen, texts, points), torch.from_numpy(pen.w["writer_emb.weight"][0].copy()).requires_grad_(True)
     opt = torch.optim.Adam([v], lr=lr)
     for step in range(steps + 1):
-        logits = model.logits(x, torch.cat([P.rms_norm(v).expand(len(X), 1, -1), c[:, 1:]], 1), mask, rotary)
+        logits, Y = f(v)
+        loss = F.cross_entropy(logits.transpose(1, 2), Y, ignore_index=P.IGNORE_INDEX)
+        if watch:
+            watch(step, loss.item())
         if step < steps:
             opt.zero_grad()
-            F.cross_entropy(logits.transpose(1, 2), Y, ignore_index=P.IGNORE_INDEX).backward()
+            loss.backward()
             opt.step()
     logits = logits.detach()[Y != P.IGNORE_INDEX]
     logp = F.log_softmax(logits, -1)
     real, temps = -logp.gather(1, Y[Y != P.IGNORE_INDEX][:, None]).mean().item(), np.linspace(0.05, 1.5, 59)
     return v.detach().numpy(), float(np.interp(real, [-(F.softmax(logits / t, -1) * logp).sum(1).mean().item() for t in temps], temps))
+
+
+def learn(argv):
+    p = argparse.ArgumentParser(prog="hand.py learn", description="learn a hand from the words in a hand .json and keep what was learned in that file; "
+                                "`pen.py write --like` then uses it. Twelve words are enough, more is better")
+    p.add_argument("hand", help="a hand .json saved by the app or by hand.py")
+    p.add_argument("--model", default="clone.npz")
+    p.add_argument("--out", help="write here and leave the hand .json as it is")
+    args = p.parse_args(argv)
+    with open(args.hand, encoding="utf-8") as f:
+        hand = json.load(f)
+    pen = mini.Pen(args.model)
+    words = [w for w in hand["words"] if w["text"].strip() and any(len(s) for s in w["strokes"])]
+    if len(words) < 6:
+        raise SystemExit(f"{args.hand} has {len(words)} words: learning helps from 6 words and works best from 12")
+    seen, t = [], time.time()
+    style, _ = fit_style(pen, [unicodedata.normalize("NFC", w["text"].strip()) for w in words], [mini.to_points(w["strokes"]) for w in words],
+                         watch=lambda step, loss: seen.append(loss))
+    hand["style"], hand["for"] = np.round(style, 4).tolist(), np.round(pen.w["writer_emb.weight"][0][:8], 4).tolist()
+    out = args.out or args.hand
+    with open(out + ".part", "w", encoding="utf-8") as f:
+        json.dump(hand, f)
+    os.replace(out + ".part", out)
+    print(f"learned {len(words)} words in {time.time() - t:.1f}s, {seen[0]:.2f} -> {seen[-1]:.2f} nats a token on them -> {out}")
 
 
 def draw(words, scale, width, ink, pad=0.12):
@@ -188,6 +230,8 @@ def figure(words, same, written, plain):
 
 
 def main():
+    if sys.argv[1:2] == ["learn"]:
+        return learn(sys.argv[2:])
     p = argparse.ArgumentParser(description="a photo of a few handwritten words -> a style vector -> any text in that hand")
     p.add_argument("photo")
     p.add_argument("text", nargs="?", default="The quick brown fox jumps over the lazy dog")

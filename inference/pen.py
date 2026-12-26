@@ -69,6 +69,9 @@ def gguf_arrays(path):
     return out
 
 
+TYPED = str.maketrans("‘’‚“”„–—", "'''\"\"\"--")  # a hand makes no difference between these
+
+
 def rms(x):
     return x / np.sqrt(np.einsum("...i,...i->...", x, x)[..., None] / x.shape[-1] + EPS)
 
@@ -393,7 +396,7 @@ class Pen:
 
     def write(self, text, writer="", temperature=0.0, top_k=None, seed=0, n_at_a_time=2, like=(), mix=None):
         """like: (text, tokens) words in the hand to copy, from Pen.like. mix: (writer, like, amount) blends in a second hand."""
-        texts = unicodedata.normalize("NFC", text).split()
+        texts = unicodedata.normalize("NFC", text).translate(TYPED).split()
         if any(len(word.encode()) > self.max_text_length for word in texts):
             raise ValueError(f"Each word must fit in {self.max_text_length} UTF-8 bytes")
         rng, words, prior, prior_tokens = np.random.default_rng(seed), [], [], []
@@ -445,8 +448,34 @@ def sheet(drawings, cols, gap=0.3):
     return placed
 
 
+def ribbon(s, width):
+    """The outline of a stroke as a pen leaves it: wider going down and where the hand slows in a bend, thinner going up and at both ends.
+    The model writes no speed, so the bend stands in for it."""
+    s = s[np.r_[True, np.hypot(*np.diff(s, axis=0).T) > 1e-9]]
+    if len(s) < 2:
+        turn = np.arange(12) * np.pi / 6
+        return s[:1] + 0.6 * width * np.c_[np.cos(turn), np.sin(turn)]
+    d = np.diff(s, axis=0)
+    size = np.hypot(*d.T)
+    d = d / size[:, None]
+    a, b = np.concatenate([d[:1], d]), np.concatenate([d, d[-1:]])
+    t = a + b
+    n = np.hypot(*t.T)
+    t = np.where(n[:, None] > 1e-6, t / np.maximum(n, 1e-6)[:, None], b)  # a point where the pen turns straight back takes the way out
+    long = np.concatenate([size[:1], (size[1:] + size[:-1]) / 2, size[-1:]])
+    bend = np.arccos(np.clip((a * b).sum(1), -1, 1)) / long
+    w = 0.95 + 0.2 * t[:, 1] + 0.35 * bend / (bend + 20)
+    for _ in range(4):
+        w = (np.concatenate([w[:1], w[:-1]]) + 2 * w + np.concatenate([w[1:], w[-1:]])) / 4
+    at = np.concatenate([[0], np.cumsum(size)])
+    w *= width / 2 * (0.6 + 0.4 * np.minimum(1, np.minimum(at, at[-1] - at) / 0.03))
+    side = np.c_[-t[:, 1], t[:, 0]] * w[:, None]
+    return np.concatenate([s + side, (s - side)[::-1]])
+
+
 def svg(words, path, scale=160, pad=0.3, stroke=2.2, color="#1a237e", ruled=0.0, animate=0.0):
-    """ruled: draw the ruled lines this far apart under the writing. animate: replay the writing at this many units of ink a second."""
+    """ruled: draw the ruled lines this far apart under the writing. animate: replay the writing at this many units of ink a second, in a line
+    of one width."""
     if not words:
         raise ValueError("No strokes to save. Enter some text or try a different prompt.")
     pts = np.concatenate(words)
@@ -458,19 +487,21 @@ def svg(words, path, scale=160, pad=0.3, stroke=2.2, color="#1a237e", ruled=0.0,
                   f'stroke="#9ec5e8" stroke-width="1"/>' for y in np.arange(0, pts[:, 1].max() + ruled / 2, ruled)]
     for p in words:
         for a, b in strokes(p):
-            xy = (p[a:b, :2] - lo) * scale
-            xy = xy if b - a > 1 else np.concatenate([xy, xy + 0.01])
             timing = ""
-            if animate:
+            if not animate:
+                xy = (ribbon(p[a:b, :2], stroke / scale) - lo) * scale
+            else:
+                xy = (p[a:b, :2] - lo) * scale
+                xy = xy if b - a > 1 else np.concatenate([xy, xy + 0.01])
                 took = max(0.04, np.hypot(*np.diff(p[a:b, :2], axis=0).T).sum() / animate)
                 timing = f' class="i" pathLength="1" style="animation-duration:{took:.2f}s;animation-delay:{clock:.2f}s"'
                 clock += took + 0.06
-            lines.append(f'<path{timing} d="M' + " L".join(f"{u:.1f} {v:.1f}" for u, v in xy) + '"/>')
+            lines.append(f'<path{timing} d="M' + " L".join(f"{u:.1f} {v:.1f}" for u, v in xy) + ('"/>' if animate else 'Z"/>'))
     w, h = (hi - lo) * scale
     css = ("<style>.i{stroke-dasharray:1;stroke-dashoffset:1;animation-name:w;animation-timing-function:linear;animation-fill-mode:forwards}"
            "@keyframes w{to{stroke-dashoffset:0}}</style>") if animate else ""
     open(path, "w").write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w:.0f} {h:.0f}" width="{w:.0f}" height="{h:.0f}">{css}'
-                          f'<rect width="100%" height="100%" fill="white"/><g fill="none" stroke="{color}" stroke-width="{stroke}" '
+                          f'<rect width="100%" height="100%" fill="white"/><g fill="{'none' if animate else color}" stroke="{color}" stroke-width="{stroke if animate else 0.3 * stroke:g}" '
                           f'stroke-linecap="round" stroke-linejoin="round">' + "".join(lines) + "</g></svg>")
 
 
@@ -553,10 +584,24 @@ def main():
         p.error(str(error))
 
 
+def learned(pen, hand):
+    """The style that `hand.py learn` or the app put in a hand .json, "" when there is none. It is a place among one model's styles, so
+    `for` holds the start of that model's own unknown style and a style learned with another model is left out."""
+    if "style" not in hand:
+        return ""
+    style, base = np.array(hand["style"], np.float32), pen.w["writer_emb.weight"][0]
+    if style.shape != base.shape or not np.allclose(hand.get("for", []), base[:len(hand.get("for", [])) or 1], atol=0.03):
+        print("this hand was learned with another model, so only its words are read; learn it again with `hand.py learn`")
+        return ""
+    return style
+
+
 def hand_of(pen, writer):
     """A writer name, a .npy style from hand.py or a hand .json, as (writer, copied words, temperature the style file asks for)."""
     if writer.endswith(".json"):
-        return "", pen.like(writer), None
+        with open(writer, encoding="utf-8") as f:
+            hand = json.load(f)
+        return learned(pen, hand), pen.like(hand["words"]), None
     if writer.endswith(".npy"):
         style = np.load(writer)
         if style.shape != (pen.hd * pen.n_head + 1,):
