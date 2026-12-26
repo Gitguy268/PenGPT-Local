@@ -10,14 +10,14 @@ from inference import pen as mini
 
 SCRIPT = """
 import fs from 'node:fs'
-import {Pen, npz, accelerate} from '%s'
+import {Pen, npz, accelerate, ribbon} from '%s'
 const b = fs.readFileSync('tests/fixtures/tiny.model.npz')
 const pen = new Pen(await npz(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)))
 const draw = w => [...pen.raw(w.text, w.writer, [], 0, null, null, w.guidance)]
 const wanted = JSON.parse(fs.readFileSync('tests/fixtures/tiny.model.json')), plain = wanted.map(draw)
 await accelerate(pen)
 const walks = JSON.parse(fs.readFileSync('%s'))
-console.log(JSON.stringify([plain, wanted.map(draw), walks.map(w => [...pen.decode(w)])]))
+console.log(JSON.stringify([plain, wanted.map(draw), walks.map(w => [...pen.decode(w)]), JSON.parse(fs.readFileSync('%s')).map(s => ribbon(s, 0.0135))]))
 """
 
 
@@ -29,10 +29,14 @@ def test_the_browser_pen_draws_the_same_tokens_and_the_same_curves_as_the_numpy_
     walks = [np.concatenate([[mini.DOWN, *turn(rng, rng.integers(0, 60)), mini.UP, *turn(rng, 3)] for _ in range(6)]).tolist() for _ in range(40)]
     walks += [[mini.DOWN, *[0] * 6, *[2] * 6, *[4] * 6, *[6] * 6, mini.UP], [mini.DOWN, *[6] * 9, *[2] * 9, mini.UP], [mini.DOWN, mini.UP], []]
     (tmp_path / "walks.json").write_text(json.dumps(walks))
-    out = subprocess.run(["node", "--input-type=module", "-e", SCRIPT % (tmp_path / "pen.mjs", tmp_path / "walks.json")], capture_output=True, text=True, check=True)
+    lines = [np.cumsum(rng.normal(0, 0.01, (n, 2)), 0) for n in (1, 2, 3, 40, 200)] + [np.array([[0, 0], [0, 0.1], [0, 0.1], [0, 0]])]
+    (tmp_path / "lines.json").write_text(json.dumps([s.tolist() for s in lines]))
+    out = subprocess.run(["node", "--input-type=module", "-e", SCRIPT % (tmp_path / "pen.mjs", tmp_path / "walks.json", tmp_path / "lines.json")], capture_output=True, text=True, check=True)
     wanted = [w["tokens"] for w in json.load(open("tests/fixtures/tiny.model.json"))]
-    plain, fast, drawn = json.loads(out.stdout)
+    plain, fast, drawn, inked = json.loads(out.stdout)
     assert [plain, fast] == [wanted, wanted]
+    for s, got in zip(lines, inked):
+        assert np.allclose(got, mini.ribbon(s, 0.0135), atol=1e-9)
     pen = mini.Pen("tests/fixtures/tiny.model.npz")
     for walk, got in zip(walks, drawn):
         want = pen.decode(walk)

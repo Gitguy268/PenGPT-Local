@@ -43,7 +43,7 @@
   #draw .sheet { aspect-ratio: 1; }
   svg { display: block; width: 100%; height: auto; }
   svg path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-  #write path { stroke: var(--ink); stroke-width: 0.0135; }
+  #write path { fill: var(--ink); stroke: var(--ink); stroke-width: 0.004; }
   #write line { stroke: #bccadb; stroke-width: 0.008; }
   #draw path { stroke: #111; stroke-width: 0.011; }
   footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 10px; color: var(--muted); font-size: 14.5px; }
@@ -728,6 +728,34 @@ export function spans(p) {
   return out
 }
 
+// pen.py ribbon: the outline of a stroke as a pen leaves it, wider going down and in a bend, thinner going up and at both ends
+export function ribbon(points, width) {
+  const s = points.filter((q, i) => !i || Math.hypot(q[0] - points[i - 1][0], q[1] - points[i - 1][1]) > 1e-9), n = s.length
+  if (n < 2) return Array.from({length: 12}, (_, k) => [s[0][0] + 0.6 * width * Math.cos(k * Math.PI / 6), s[0][1] + 0.6 * width * Math.sin(k * Math.PI / 6)])
+  const size = [], d = []
+  for (let i = 1; i < n; i++) {
+    const u = s[i][0] - s[i - 1][0], v = s[i][1] - s[i - 1][1], l = Math.hypot(u, v)
+    size.push(l)
+    d.push([u / l, v / l])
+  }
+  const t = []
+  let w = []
+  for (let i = 0; i < n; i++) {
+    const a = d[Math.max(i - 1, 0)], b = d[Math.min(i, n - 2)], u = a[0] + b[0], v = a[1] + b[1], l = Math.hypot(u, v)
+    t.push(l > 1e-6 ? [u / l, v / l] : b)
+    const bend = Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1]))) / ((size[Math.max(i - 1, 0)] + size[Math.min(i, n - 2)]) / 2)
+    w.push(0.95 + 0.2 * t[i][1] + 0.35 * bend / (bend + 20))
+  }
+  for (let k = 0; k < 4; k++) w = w.map((v, i) => (w[Math.max(i - 1, 0)] + 2 * v + w[Math.min(i + 1, n - 1)]) / 4)
+  const all = size.reduce((a, b) => a + b, 0), left = [], right = []
+  for (let i = 0, at = 0; i < n; at += size[i++]) {
+    const half = w[i] * width / 2 * (0.6 + 0.4 * Math.min(1, Math.max(0, Math.min(at, all - at)) / 0.03))
+    left.push([s[i][0] - t[i][1] * half, s[i][1] + t[i][0] * half])
+    right.push([s[i][0] + t[i][1] * half, s[i][1] - t[i][0] * half])
+  }
+  return left.concat(right.reverse())
+}
+
 const SPLIT = /'s|'t|'re|'ve|'m|'ll|'d|\p{L}+|\p{N}|[^\s\p{L}\p{N}]+/gu
 const BYTES = (() => {
   const seen = [...Array(256).keys()].filter(b => (b >= 33 && b <= 126) || (b >= 161 && b <= 172) || b >= 174)
@@ -901,6 +929,9 @@ if (typeof document !== 'undefined') {
       return 'M' + points.map(([u, v]) => `${u.toFixed(3)} ${v.toFixed(3)}`).join(' L') + (points.length === 1 ? ' l0.001 0' : '')
     }
 
+    const PEN = 0.0135
+    const inked = points => path(ribbon(points, PEN)) + 'Z'
+
     function strokes(p, dx = 0, dy = 0) {
       return spans(p).map(([a, b]) => Array.from({length: b - a}, (_, i) => [p[3 * (a + i)] + dx, p[3 * (a + i) + 1] + dy]))
     }
@@ -930,7 +961,7 @@ if (typeof document !== 'undefined') {
       if (x > 0 && x + hi - lo > width) [x, ln, tilt] = [0, ln + 1, wob ? 0.004 * normal(wob) : 0]
       if (ln > 2 && !page.querySelector(`[y1="${ln * LINE}"]`)) rule(ln)
       for (const points of strokes(p, x - lo, ln * LINE + (wob ? tilt * x + 0.012 * normal(wob) : 0))) {
-        const stroke = el('path', {d: same ? path(points) : ''})
+        const stroke = el('path', {d: same ? inked(points) : ''})
         drawn.push({stroke, points})
         if (!same) queue.push({stroke, points, n: 0})
       }
@@ -945,7 +976,7 @@ if (typeof document !== 'undefined') {
         const s = queue[0], take = Math.min(budget, s.points.length - s.n)
         s.n += take
         budget -= take
-        s.stroke.setAttribute('d', path(s.points.slice(0, s.n)))
+        s.stroke.setAttribute('d', inked(s.points.slice(0, s.n)))
         if (s.n === s.points.length) queue.shift()
       }
       requestAnimationFrame(frame)
@@ -1148,13 +1179,13 @@ if (typeof document !== 'undefined') {
     }
 
     function finish() {
-      for (const q of queue) q.stroke.setAttribute('d', path(q.points))
+      for (const q of queue) q.stroke.setAttribute('d', inked(q.points))
       queue = []
     }
 
     function still() {
       finish()
-      const css = 'line{stroke:#bccadb;stroke-width:.008}path{fill:none;stroke:' + ink(hand.value) + ';stroke-width:.0135;stroke-linecap:round;stroke-linejoin:round}'
+      const css = 'line{stroke:#bccadb;stroke-width:.008}path{fill:' + ink(hand.value) + ';stroke:' + ink(hand.value) + ';stroke-width:.004;stroke-linecap:round;stroke-linejoin:round}'
       const [, , w, h] = page.getAttribute('viewBox').split(' ').map(Number)
       return [page.outerHTML.replace('>', ` width="${Math.round(w * 160)}" height="${Math.round(h * 160)}"><style>${css}</style>`), w * 160, h * 160]
     }
@@ -1174,7 +1205,7 @@ if (typeof document !== 'undefined') {
       return `<svg xmlns="${NS}" viewBox="${x0} ${y0} ${w} ${h}" width="${Math.round(w * 160)}" height="${Math.round(h * 160)}"><style>.i{stroke-dasharray:1;stroke-dashoffset:1;` +
         'animation-name:w;animation-timing-function:linear;animation-fill-mode:forwards}@keyframes w{to{stroke-dashoffset:0}}</style>' +
         `<rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#fff"/><g stroke="#bccadb" stroke-width="0.008">${lines}</g>` +
-        `<g fill="none" stroke="${ink(hand.value)}" stroke-width="0.0135" stroke-linecap="round" stroke-linejoin="round">${paths.join('')}</g></svg>`
+        `<g fill="none" stroke="${ink(hand.value)}" stroke-width="${PEN}" stroke-linecap="round" stroke-linejoin="round">${paths.join('')}</g></svg>`
     }
 
     // each stroke in mm from the top left of an A4 page: an x-height of 3.5 mm, smaller if the writing would not fit (pen.py paper)
