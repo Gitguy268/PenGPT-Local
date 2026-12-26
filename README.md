@@ -97,14 +97,14 @@ I set these gates before training. The model is published either way, with the s
 | Gate | Test | Pass at | Version 2 | Version 2.1 |
 |---|---|---|---|---|
 | G1 copies a hand | style rank of the true writer among 16 held-out hands, after 3 of their words ([transfer.py](tools/transfer.py)) | 3.0 or better (chance is 8.5) | 1.39 | 1.35, the true writer first 81% of the time: pass |
-| G2 legible | character error of held-out words read by TrOCR-large, student against teacher ([legible.py](tools/legible.py)) | at most the teacher's + 0.05 | 0.074, teacher 0.042 | @@G2@@ |
-| G3 not a carbon copy | a copied word's distance from the ink it read, against two writings of one word by one teacher hand; ten copies all different ([clone_eval.py](tools/clone_eval.py)) | 50% or more, 10 of 10 | 127%, 10 of 10 | @@G3@@ |
-| G4 formats | greedy pen moves of every float format against PyTorch on 20 prompts ([formats.py](tools/formats.py)) | identical | 20 of 20 | @@G4@@ |
+| G2 legible | character error of held-out words read by TrOCR-large, student against teacher ([legible.py](tools/legible.py)) | at most the teacher's + 0.05 | 0.074, teacher 0.042 | 0.074, teacher 0.042: pass |
+| G3 not a carbon copy | a copied word's distance from the ink it read, against two writings of one word by one teacher hand; ten copies all different ([clone_eval.py](tools/clone_eval.py)) | 50% or more, 10 of 10 | 127%, 10 of 10 | 113%, 10 of 10: pass |
+| G4 formats | greedy pen moves of every float format against PyTorch on 20 prompts ([formats.py](tools/formats.py)) | identical | 20 of 20 | 20 of 20 in PyTorch, safetensors, GGUF F32, ONNX, OpenVINO and MLX: pass |
 | G5 learning helps | error on held-out words of six real writers after learning 12 of their words, against reading 3 | lower for at least 5 of 6 | not in it | lower for 6 of 6: pass |
 | G6 accents | the right mark over the right letter, 200 words in held-out hands ([accents.py](tools/accents.py)) | 90% | 3% | 97.5%: pass |
 | G7 browser | the app's style gradients against PyTorch | within 0.001 | not in it | 0.000006: pass |
 
-@@VERDICT@@ G1 and G3 use hands held out of training, but the teacher wrote those hands and some are blends of two of its own, so both numbers are kinder than real handwriting would be. The photos below are the better guide. G3 on its own would also pass for a model that ignores the hand it reads, which is why it sits next to G1. G2 measures writing in hands the model learned.
+All seven pass. G1 and G3 use hands held out of training, but the teacher wrote those hands and some are blends of two of its own, so both numbers are kinder than real handwriting would be. The photos below are the better guide. G3 on its own would also pass for a model that ignores the hand it reads, which is why it sits next to G1. G2 measures writing in hands the model learned. On version 2's words, the 60 copies G3 writes read back at a character error of 0.040, against 0.074 for version 2. On its own words, some of them accented, that is 0.125.
 
 G5 uses the [six sheets](https://github.com/Gitguy268/LvW-Handwriting) this model was not trained on. With 6 words instead of 12, learning did not reliably help. For G6 a script checks where each mark is, and I looked at all 200 words: one misses its mark. The ring on å is the weak one. It is so small that 18 of 21 look like a tick, and with those counted as wrong the score is 90.5%. My first training run got 76%. After that I changed the order in which marks are drawn and showed marked words three times as often, so G6 is not an untouched test. 56 of its 71 different words never occur in training.
 
@@ -121,21 +121,21 @@ Copies of single words from held-out hands. The left column is the ink the model
 <details>
 <summary>Every format, tokens and legibility</summary>
 
-The 8-bit files (`clone.npz`, the q8_0 GGUF and the int8 ONNX) take slightly different pen moves than the float weights. On 60 words their character error is within the noise of the float weights.
+The 8-bit files (`clone.npz`, the q8_0 GGUF and the int8 ONNX) take slightly different pen moves than the float weights. On 60 words their character error is no worse than that of the float weights.
 
 | Format | Same tokens as PyTorch | Moves in step before the first difference | Character error | Seconds |
 |---|---|---|---|---|
-| PyTorch, clone.pt | 20/20 | 100% | 0.054 | |
-| numpy, model.safetensors | 20/20 | 100% | 0.054 | 17.5 |
-| numpy, gguf/clone-f32.gguf | 20/20 | 100% | 0.054 | 17.8 |
-| numpy, gguf/clone-q8_0.gguf | 3/20 | 40% | 0.066 | 18.7 |
-| numpy, clone.npz (8-bit) | 2/20 | 33% | 0.036 | 18.0 |
-| ONNX Runtime, onnx/model.onnx | 20/20 | 100% | 0.054 | 24.7 |
-| ONNX Runtime, onnx/model.int8.onnx | 0/20 | 16% | 0.069 | 25.2 |
-| OpenVINO, openvino/model.xml | 20/20 | 100% | 0.054 | 36.0 |
-| MLX, mlx/model.safetensors | 20/20 | 100% | 0.054 | 27.5 |
+| PyTorch, clone.pt | 20/20 | 100% | 0.110 | |
+| numpy, model.safetensors | 20/20 | 100% | 0.126 | 91.7 |
+| numpy, gguf/clone-f32.gguf | 20/20 | 100% | 0.126 | 41.6 |
+| numpy, gguf/clone-q8_0.gguf | 0/20 | 25% | 0.100 | 130.3 |
+| numpy, clone.npz (8-bit) | 2/20 | 33% | 0.115 | 115.3 |
+| ONNX Runtime, onnx/model.onnx | 20/20 | 100% | 0.126 | 176.6 |
+| ONNX Runtime, onnx/model.int8.onnx | 0/20 | 12% | 0.087 | 75.9 |
+| OpenVINO, openvino/model.xml | 20/20 | 100% | 0.126 | 122.0 |
+| MLX, mlx/model.safetensors | 20/20 | 100% | 0.126 | 105.3 |
 
-Greedy writing of 20 prompts, half with no writer and half with writers 1 to 10, against PyTorch on CPU. Character error: 60 held-out words, each in its own writer's hand, read by microsoft/trocr-large-handwritten.
+Greedy writing of 20 prompts, half with no writer and half with writers 1 to 10, against PyTorch on CPU. Character error: 60 held-out words, each in its own writer's hand, read by microsoft/trocr-large-handwritten. These words include accented ones, which TrOCR reads badly, so the errors can't be compared with version 2's table. The Mac was busy with other work, so the seconds only say that each one runs.
 
 </details>
 
@@ -144,13 +144,13 @@ Greedy writing of 20 prompts, half with no writer and half with writers 1 to 10,
 | What | How | Result |
 |---|---|---|
 | Tests | `pytest tests web/test_web.py`: 105 tests, including the browser's JavaScript pen against the numpy pen | pass |
-| Offline app | [web/e2e.mjs](web/e2e.mjs) in headless Chromium on `PenGPT-Local.html` from file://: draw three words, write in that hand, write again, mix, lined page, SVG, PNG, animated SVG, G-code, plotter SVG, replay, save and open a hand, hand kept after reload | 15 of 15 |
-| Photo in the browser | the same test over http with [sample_print.jpg](static/sample_print.jpg), the reader on WebGPU (Apple M4) | read 3 words in 19 s, then wrote in that hand |
+| Offline app | [web/e2e.mjs](web/e2e.mjs) in headless Chromium on `PenGPT-Local.html` from file://: draw three words, write in that hand, write again, mix, lined page, SVG, PNG, animated SVG, G-code, plotter SVG, replay, save and open a hand, hand kept after reload, learn a hand, open a learned hand | 21 of 21 |
+| Photo in the browser | the same test over http with [sample_print.jpg](static/sample_print.jpg), the reader on WebGPU (Apple M4) | version 2: read 3 words in 19 s, then wrote in that hand |
 | Hosted app | the same test on gitguy268.github.io, with the photo reader downloaded from Hugging Face | 17 of 17, photo read in 29 s |
 | Released offline app | `PenGPT-Local.html` from the v2.0.0 release, opened from disk, reading [sample.jpg](static/sample.jpg) with the reader from Hugging Face | 17 of 17; 2 of the 3 cursive words misread, which the app asks you to fix |
 | Downloads | Hugging Face files against SHA256SUMS on the server; the model card's quick start in an empty folder; release files against my build | all match |
-| CI | GitHub Actions on Ubuntu, Python 3.12 | 94 passed |
-| Writing speed in the browser | a 12-word note in a copied hand, WebAssembly on an M4 | 0.74 s |
+| CI | GitHub Actions on Ubuntu, Python 3.12 | 105 passed |
+| Writing speed in the browser | a 12-word note in a copied hand, WebAssembly on an M4 | version 2: 0.74 s |
 | Photo on the command line | `hand.py` on both sample photos, then `pen.py write --like` | 8 and 7 words traced |
 | Formats | [tools/formats.py](tools/formats.py) `check`, 20 prompts against PyTorch | see Results |
 | Photo reader ONNX | 6 words of sample_print.jpg: the fp32 graphs against PyTorch, and the 4-bit graphs | fp32 identical; 4-bit within 1.3 px on 224 px word images, same words |
