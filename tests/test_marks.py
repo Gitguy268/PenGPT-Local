@@ -29,7 +29,8 @@ def test_bare_text_and_marks():
 @pytest.mark.parametrize("text, k, below", [("óoo", 0, False), ("oõo", 1, False), ("ooö", 2, False), ("çoo", 0, True)])
 def test_a_mark_lands_on_its_own_letter(text, k, below):
     word = [s for i in range(3) for s in letter(0.12 * i, i)]
-    new = np.concatenate(marks.draw(text, word, H, hand=3)[3:])
+    drawn = marks.draw(text, word, H, hand=3)
+    new = np.concatenate(drawn[k + 1:len(drawn) - (2 - k)])  # drawn straight after its letter, before the next one
     assert abs(new[:, 0].mean() - 0.12 * k) < 0.04
     assert new[:, 1].min() > -0.3 * H if below else new[:, 1].max() < -H
 
@@ -38,7 +39,7 @@ def test_an_accent_takes_the_place_of_the_dot_and_a_lost_letter_drops_the_word()
     word = letter(0, 0) + letter(0.12, 1, "i") + letter(0.24, 2)
     assert len(marks.draw("oio", word, H, 3)) == 4
     drawn = marks.draw("oío", word, H, 3)
-    assert len(drawn) == 4 and np.ptp(drawn[-1][:, 0]) > 0.02  # the dot is gone, one accent stands there
+    assert len(drawn) == 4 and np.ptp(drawn[2][:, 0]) > 0.02 and drawn[2][:, 1].max() < -H  # the dot is gone, one accent stands there
     assert marks.draw("oíoo", word, H, 3) is None
 
 

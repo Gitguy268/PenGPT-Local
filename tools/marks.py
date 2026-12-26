@@ -200,7 +200,7 @@ def shape(mark, h, rng):
 def draw(text, strokes, x_height, hand):
     """The word's strokes with its marks drawn, or None when the letters cannot be told apart. hand: seeds how this writer makes marks."""
     base, marks = bare(text)
-    opened = any(m == "opening" for _, m in marks)  # written first, everything else after the letters
+    opened = any(m == "opening" for _, m in marks)  # written first, every other mark right after its letter
     n, style = len(base), np.random.default_rng([7, hand])
     size, gap, tilt = style.uniform(0.85, 1.25), style.uniform(0.2, 0.45), style.normal(0, 8)
     rng = np.random.default_rng([hand, *text.encode()])
@@ -223,8 +223,9 @@ def draw(text, strokes, x_height, hand):
         boxes[b] = lo, hi
     if (np.diff(middle) <= 0).any():
         return None
-    gone, extra = set(), []
+    gone, front, after = set(), [], collections.defaultdict(list)
     for b, mark in marks:
+        extra = front if mark == "opening" else after[max(i for i, (_, k) in enumerate(strokes) if (k == b).any() and not small[i])]
         if mark == "opening":
             mine = [s for (s, _), w in zip(strokes, whose) if w == n - 1]
             q = np.concatenate(mine) if mine else np.zeros((1, 2))
@@ -262,7 +263,7 @@ def draw(text, strokes, x_height, hand):
         x = (top[:, 0].min() + top[:, 0].max()) / 2 + rng.normal(0, 0.05) * x_height
         y = lo[1] - gap * x_height - q[:, 1].max() if mark != "cedilla" else hi[1] - q[:, 1].min() - 0.08 * x_height
         extra += [s + [x, y] for s in made]
-    out = extra * opened + [s for i, (s, _) in enumerate(strokes) if i not in gone] + extra * (not opened)
+    out = front + [q for i, (s, _) in enumerate(strokes) for q in [s] * (i not in gone) + after[i]]
     shift = min(s[:, 0].min() for s, _ in strokes) - min(s[:, 0].min() for s in out) if opened else 0
     return [s + [shift, 0] for s in out]
 
@@ -283,8 +284,15 @@ def add(args):
     drawn = [draw(t, strokes_of(a, b, st), args.x_height, int(h)) for t, a, b, h in zip(texts, tokens, own, hand)]
     rows = [r for r, d in enumerate(drawn) if d is not None]
     print(f"marks placed in {len(rows)} of {len(texts)} words", flush=True)
-    reader, keep = Reader(P.resolve_device("auto"), args.reader), []
-    reader.model.half()
+    keep = []
+    if args.kept:
+        passed = Strokes(args.kept)
+        passed = {passed[k]["id"] for k in range(len(passed))}
+        keep = [r for r in rows if f"{names[hand[r]]}-m{r}" in passed]
+        rows = []
+    else:
+        reader = Reader(P.resolve_device("auto"), args.reader)
+        reader.model.half()
     for i in range(0, len(rows), args.batch):
         chunk = rows[i:i + args.batch]
         read = reader.read([picture(st.decode_word(tokens[r])) for r in chunk], batch=args.batch)
@@ -295,6 +303,7 @@ def add(args):
     old = Strokes(args.bank)
     print(f"{len(records)} new words", collections.Counter(c for r in records for c in r["label"] if not c.isalnum() or not c.isascii()).most_common())
     old = [old[k] for k in range(len(old))]
+    records += [{**r, "id": f"{r['id']}-{k}"} for k in range(1, args.repeat) for r in records if not r["label"].isascii()]
     old = [r for r in old if r["label"].isascii()]  # distill's reader check could not see a missing accent, so its few accented words go
     save_strokes(old + records, args.out, unit=0.002, about="Words written by the upstream PenGPT hand model (Apache-2.0) in 1,192 hands and "
                  "blends of two, kept when TrOCR reads them back, with accents and other marks drawn in; baseline 0 and x-height 0.123")
@@ -319,6 +328,8 @@ def main():
     a.add_argument("--x_height", type=float, default=0.111, help="the teacher's x-height, from distill.hand.parquet.json")
     a.add_argument("--reader", default="microsoft/trocr-small-handwritten")
     a.add_argument("--batch", type=int, default=128)
+    a.add_argument("--repeat", type=int, default=3, help="how often each word with a mark that is not ASCII goes in, so the marks are not rare")
+    a.add_argument("--kept", default="", help="an earlier output: take the words TrOCR passed from there")
     a.add_argument("--out", default="all.hand.parquet")
     args = p.parse_args()
     generate(args) if args.command == "generate" else add(args)
