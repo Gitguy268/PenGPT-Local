@@ -1,6 +1,6 @@
 """Words with accents, a euro sign, inverted marks and symbols in the same 2,000 hands as tools.distill, added to its word bank.
 
-python -m tools.marks generate --hands raw.npz --text 'text/*.txt' --out marks.npz      # the teacher writes the bare letters
+python -m tools.marks generate --hands raw.npz --text 'more/*.txt' --plain 'text/*.txt' --out marks.npz  # the teacher writes the bare letters
 python -m tools.marks add marks.npz --bank distill.hand.parquet --out all.hand.parquet  # TrOCR checks them, then the marks go on
 
 The teacher cannot write an accent. Its cross-attention says which strokes belong to which letter, so the mark is drawn over that letter: the

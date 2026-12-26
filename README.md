@@ -15,7 +15,7 @@ Any text in your own handwriting, written on your device. Draw three words or sh
 
 </div>
 
-This is a fork of Sam Greydanus's [PenGPT](https://github.com/greydanus/pengpt), a small transformer that writes with pen strokes one move at a time. It adds a @@PARAMS@@-parameter model I trained to copy a hand. It reads a few of your words as ink, then writes new text in that hand. Give it twelve or more words and it can also learn the hand, which takes about 15 seconds and gets closer. Each pen move is sampled, so writing the same word twice gives two different words, the way a person writes. It does not paste your letters back.
+This is a fork of Sam Greydanus's [PenGPT](https://github.com/greydanus/pengpt), a small transformer that writes with pen strokes one move at a time. It adds a 2,001,164-parameter model I trained to copy a hand. It reads a few of your words as ink, then writes new text in that hand. Give it twelve or more words and it can also learn the hand, which takes about 15 seconds and gets closer. Each pen move is sampled, so writing the same word twice gives two different words, the way a person writes. It does not paste your letters back.
 
 The model runs in the page, in plain numpy, or in ONNX Runtime, OpenVINO, MLX and a GGUF file. Nothing is sent anywhere: the app keeps your hand in the browser's storage, and the command line reads and writes a plain JSON file.
 
@@ -94,14 +94,19 @@ The GGUF files use a `pengpt` architecture that llama.cpp and Ollama do not know
 
 I set these gates before training. The model is published either way, with the scores.
 
-| Gate | Test | Pass at | Result |
-|---|---|---|---|
-| G1 copies a hand | style rank of the true writer among 16 held-out hands, after 3 of their words ([transfer.py](tools/transfer.py)) | 3.0 or better (chance is 8.5) | 1.39, the true writer first 75.9% of the time: pass |
-| G2 legible | character error of held-out words read by TrOCR-large, student against teacher ([legible.py](tools/legible.py)) | at most the teacher's + 0.05 | 0.074, teacher 0.042: pass |
-| G3 not a carbon copy | a copied word's distance from the ink it read, against two writings of one word by one teacher hand; ten copies all different ([clone_eval.py](tools/clone_eval.py)) | 50% or more, 10 of 10 | 127%, 10 of 10: pass |
-| G4 formats | greedy pen moves of every float format against PyTorch on 20 prompts ([formats.py](tools/formats.py)) | identical | PyTorch, safetensors, GGUF F32, ONNX, OpenVINO and MLX all 20 of 20: pass |
+| Gate | Test | Pass at | Version 2 | Version 2.1 |
+|---|---|---|---|---|
+| G1 copies a hand | style rank of the true writer among 16 held-out hands, after 3 of their words ([transfer.py](tools/transfer.py)) | 3.0 or better (chance is 8.5) | 1.39 | 1.35, the true writer first 81% of the time: pass |
+| G2 legible | character error of held-out words read by TrOCR-large, student against teacher ([legible.py](tools/legible.py)) | at most the teacher's + 0.05 | 0.074, teacher 0.042 | @@G2@@ |
+| G3 not a carbon copy | a copied word's distance from the ink it read, against two writings of one word by one teacher hand; ten copies all different ([clone_eval.py](tools/clone_eval.py)) | 50% or more, 10 of 10 | 127%, 10 of 10 | @@G3@@ |
+| G4 formats | greedy pen moves of every float format against PyTorch on 20 prompts ([formats.py](tools/formats.py)) | identical | 20 of 20 | @@G4@@ |
+| G5 learning helps | error on held-out words of six real writers after learning 12 of their words, against reading 3 | lower for at least 5 of 6 | not in it | lower for 6 of 6: pass |
+| G6 accents | the right mark over the right letter, 200 words in held-out hands ([accents.py](tools/accents.py)) | 90% | 3% | 97.5%: pass |
+| G7 browser | the app's style gradients against PyTorch | within 0.001 | not in it | 0.000006: pass |
 
-All four pass. G1 and G3 use the 99 hands held out of training, but the teacher wrote those hands and some are blends of two of its own, so both numbers are kinder than real handwriting would be. The photos below are the better guide. G3 on its own would also pass for a model that ignores the hand it reads, which is why it sits next to G1. G2 measures writing in hands the model learned; the 120 copies G3 writes read back at the same character error, 0.074.
+@@VERDICT@@ G1 and G3 use hands held out of training, but the teacher wrote those hands and some are blends of two of its own, so both numbers are kinder than real handwriting would be. The photos below are the better guide. G3 on its own would also pass for a model that ignores the hand it reads, which is why it sits next to G1. G2 measures writing in hands the model learned.
+
+G5 uses the [six sheets](https://github.com/Gitguy268/LvW-Handwriting) this model was not trained on. With 6 words instead of 12, learning did not reliably help. For G6 a script checks where each mark is, and I looked at all 200 words: one misses its mark. The ring on å is the weak one. It is so small that 18 of 21 look like a tick, and with those counted as wrong the score is 90.5%. My first training run got 76%. After that I changed the order in which marks are drawn and showed marked words three times as often, so G6 is not an untouched test. 56 of its 71 different words never occur in training.
 
 Real handwriting, from the two public-domain photos in `static/`. The top line of each is the ink traced from the photo. The three lines under it are the model writing a new sentence in that hand, at the default settings and three seeds.
 
@@ -138,7 +143,7 @@ Greedy writing of 20 prompts, half with no writer and half with writers 1 to 10,
 
 | What | How | Result |
 |---|---|---|
-| Tests | `pytest tests web/test_web.py`: 94 tests, including the browser's JavaScript pen against the numpy pen | pass |
+| Tests | `pytest tests web/test_web.py`: 105 tests, including the browser's JavaScript pen against the numpy pen | pass |
 | Offline app | [web/e2e.mjs](web/e2e.mjs) in headless Chromium on `PenGPT-Local.html` from file://: draw three words, write in that hand, write again, mix, lined page, SVG, PNG, animated SVG, G-code, plotter SVG, replay, save and open a hand, hand kept after reload | 15 of 15 |
 | Photo in the browser | the same test over http with [sample_print.jpg](static/sample_print.jpg), the reader on WebGPU (Apple M4) | read 3 words in 19 s, then wrote in that hand |
 | Hosted app | the same test on gitguy268.github.io, with the photo reader downloaded from Hugging Face | 17 of 17, photo read in 29 s |
@@ -167,23 +172,30 @@ Greedy writing of 20 prompts, half with no writer and half with writers 1 to 10,
 
 There is no open, commercially usable set of pen strokes with many writers: IAM-OnDB and BRUSH are for non-commercial use, and the InkSight derenderings have no text labels. So I distilled. The teacher is PenGPT's own handwriting model, `hand.pt` (6.1M parameters, 1,192 hands, Apache-2.0), from [the upstream release](https://github.com/greydanus/pengpt/releases/tag/models-2026-11-16).
 
-1. [tools/distill.py](tools/distill.py) `generate`: the teacher writes 60 two-word texts in each of its 1,192 hands and in 808 more hands made by blending two of its writer vectors. Each hand gets one temperature from 0.3 to 0.8, so some write neatly and some loosely. The words come from ten public-domain Project Gutenberg books, plus numbers and accented words.
+1. [tools/distill.py](tools/distill.py) `generate`: the teacher writes 60 two-word texts in each of its 1,192 hands and in 808 more hands made by blending two of its writer vectors. Each hand gets one temperature from 0.3 to 0.8, so some write neatly and some loosely. The words come from ten public-domain Project Gutenberg books, plus numbers.
 2. `filter`: TrOCR-small reads every word back and only words it reads correctly stay, so the student does not learn the teacher's misspellings. Of 238,852 words, 133,630 (56%) were kept, at least 5 and a median of 68 for each hand. The teacher writes at an x-height of 0.111; the kept ink is scaled to 0.123, the size a drawn or photographed hand arrives at.
-3. `pengpt.py train`: six layers, width 128, four words of one writer a sequence, and the writer dropped half the time, so the model has to pick up the hand from the words it is given. 30,000 steps on the M4's GPU: 3.6 hours of training, resumed twice from checkpoints while I fixed a GPU memory leak in pengpt.py.
+3. `pengpt.py train`: six layers, width 128, four words of one writer a sequence, and the writer dropped half the time, so the model has to pick up the hand from the words it is given. 30,000 steps on the M4's GPU, 3.6 hours. This was version 2.
+4. [tools/marks.py](tools/marks.py): the teacher cannot write accents. It writes the bare letters of words from ten more books, TrOCR checks them, and the marks are drawn over the letters its attention points at. That gave 13,143 more words, 9,607 of them with a mark that is not ASCII.
+5. [tools/grow.py](tools/grow.py) widens version 2 to eight words a sequence, and training goes on from there: 12,000 steps, then 8,000 with each mark drawn right after its letter and the marked words three times as often. 2.8 hours on the M4.
 
 ```sh
 pip install -e '.[dev,eval,formats]'
 python -m tools.download teacher --dir models
 python -m tools.distill generate --teacher models/hand.pt --text 'data/text/*.txt' --out raw.npz
 python -m tools.distill filter raw.npz --out distill.hand.parquet
-python pengpt.py train --dataset distill.hand.parquet --out_dir train --device mps --no-compile --n_layer 6 --n_embd 128 --n_head 4 \
+python pengpt.py train --dataset distill.hand.parquet --out_dir v2 --device mps --no-compile --n_layer 6 --n_embd 128 --n_head 4 \
   --grid 0.02 --max_words 4 --max_seq_length 384 --source_dropout 0.5 --holdout 20 --steps 30000 --eval_every 2000 --batch_size 64
+python -m tools.marks generate --hands raw.npz --teacher models/hand.pt --text 'data/more/*.txt' --plain 'data/text/*.txt' --out marks.npz
+python -m tools.marks add marks.npz --bank distill.hand.parquet --out all.hand.parquet
+python -m tools.grow v2/last.pt --dataset all.hand.parquet --max_words 8 --max_seq_length 640 --max_text_length 96 --out grown.pt
+python pengpt.py train --resume grown.pt --dataset all.hand.parquet --out_dir train --device mps --no-compile \
+  --steps 20000 --eval_every 1000 --batch_size 40 --learning_rate 3e-3 --embedding_lr 3e-3 --matrix_lr 0.02
 python -m tools.formats export train/best.pt --out release
 python -m tools.inksight_onnx export --tracer models/inksight --out release/photo
 python web/standalone.py release/clone.npz PenGPT-Local.html
 ```
 
-The books are listed in [NOTICE](NOTICE); download them as plain text from gutenberg.org into `data/text/`.
+The books are listed in [NOTICE](NOTICE); download them as plain text from gutenberg.org into `data/text/`, the ten for the marks into `data/more/`. I trained in two runs, because I changed step 4 halfway; the commands do it in one.
 
 </details>
 
