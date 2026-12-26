@@ -145,9 +145,9 @@ Greedy writing of 20 prompts, half with no writer and half with writers 1 to 10,
 |---|---|---|
 | Tests | `pytest tests web/test_web.py`: 105 tests, including the browser's JavaScript pen against the numpy pen | pass |
 | Offline app | [web/e2e.mjs](web/e2e.mjs) in headless Chromium on `PenGPT-Local.html` from file://: draw three words, write in that hand, write again, mix, lined page, SVG, PNG, animated SVG, G-code, plotter SVG, replay, save and open a hand, hand kept after reload, learn a hand, open a learned hand | 21 of 21 |
-| Photo in the browser | the same test over http with [sample_print.jpg](static/sample_print.jpg), the reader on WebGPU (Apple M4) | version 2: read 3 words in 19 s, then wrote in that hand |
-| Hosted app | the same test on gitguy268.github.io, with the photo reader downloaded from Hugging Face | 17 of 17, photo read in 29 s |
-| Released offline app | `PenGPT-Local.html` from the v2.0.0 release, opened from disk, reading [sample.jpg](static/sample.jpg) with the reader from Hugging Face | 17 of 17; 2 of the 3 cursive words misread, which the app asks you to fix |
+| Photo in the browser | the hosted app with [sample_print.jpg](static/sample_print.jpg), the reader on WebGPU (Apple M4) | read 12 words, 6 of them with mistakes that the app asks you to fix, then wrote in that hand; 120 to 209 s while the Mac was also training, 19 s for 3 words in version 2 |
+| Hosted app | the same test on gitguy268.github.io, five times, and once more with the photo reader downloaded from Hugging Face | 21 of 21 each time, 23 of 23 with the photo |
+| Released offline app | `PenGPT-Local.html` from the v2.1.0 release against the file I tested | identical |
 | Downloads | Hugging Face files against SHA256SUMS on the server; the model card's quick start in an empty folder; release files against my build | all match |
 | CI | GitHub Actions on Ubuntu, Python 3.12 | 105 passed |
 | Writing speed in the browser | a 12-word note in a copied hand, WebAssembly on an M4 | version 2: 0.74 s |
